@@ -78,6 +78,12 @@ if($api_user === null){
 $api_tenant_id = (int)$api_user['tenant_id'];
 $api_key_id = (int)$api_user['id'];
 
+if (\App\Support\TenantAccess::closed($conn, $api_tenant_id)) {
+    http_response_code(403);
+    echo json_encode(['status' => 'forbidden', 'message' => \App\Support\TenantAccess::API_MESSAGE]);
+    exit;
+}
+
 // Update last used at
 $conn->query("UPDATE `api_keys` SET `last_used_at` = NOW() WHERE id = '{$api_user['id']}'");
 

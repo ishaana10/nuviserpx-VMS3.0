@@ -91,6 +91,7 @@ $preset_invoice_id = isset($_GET['invoice_id']) ? \App\Support\Input::int($_GET[
 						<option value="bank_transfer" <?php echo isset($method) && $method == 'bank_transfer' ? 'selected' : '' ?>>Bank Transfer / Direct Deposit</option>
 						<option value="cheque" <?php echo isset($method) && $method == 'cheque' ? 'selected' : '' ?>>Cheque</option>
 						<option value="card" <?php echo isset($method) && $method == 'card' ? 'selected' : '' ?>>Credit / Debit Card</option>
+						<option value="mobile_money" <?php echo isset($method) && $method == 'mobile_money' ? 'selected' : '' ?>>Mobile Money</option>
 					</select>
 				</div>
 				<div class="col-md-3 form-group">

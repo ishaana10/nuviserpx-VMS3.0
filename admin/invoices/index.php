@@ -27,7 +27,8 @@
 				$nv_rows = $qry ? $qry->fetch_all(MYSQLI_ASSOC) : [];
 				$nv_has_rows = (bool)$nv_rows;
 				$nv_states = $nv_frcs_on ? $nv_fiscal->invoiceStates((int)$tenant_id, $nv_rows) : [];
-				$nv_state_badges = ['signed' => ['success', 'Signed'], 'refunded' => ['secondary', 'Refunded'], 'part' => ['info', 'Part refunded'], 'queued' => ['warning', 'Queued'], 'action' => ['danger', 'Needs attention']];
+				$nv_external = $nv_frcs_on ? $nv_fiscal->externalNumbers((int)$tenant_id, array_column($nv_rows, 'id')) : [];
+				$nv_state_badges = ['external' => ['primary', 'Signed elsewhere'], 'signed' => ['success', 'Signed'], 'refunded' => ['secondary', 'Refunded'], 'part' => ['info', 'Part refunded'], 'queued' => ['warning', 'Queued'], 'action' => ['danger', 'Needs attention']];
 				$nv_show_options = ['' => 'All invoices', 'draft' => 'Draft (not posted)', 'posted' => 'Posted (unpaid, part paid or paid)', 'unpaid' => 'Unpaid', 'partially_paid' => 'Partially paid', 'paid' => 'Paid', 'cancelled' => 'Cancelled'];
 			?>
 			<?php $nv_missing = $_settings->can_access('invoices_edit') ? \App\Services\InvoiceService::missingFromLedger($conn, (int)$tenant_id) : []; ?>
@@ -64,7 +65,7 @@
 				<?php if($nv_frcs_on): ?>
 				<label for="frcs" class="mr-2 ml-2 font-weight-bold">FRCS</label>
 				<select name="frcs" id="frcs" class="form-control form-control-sm mr-2" onchange="this.form.submit()">
-					<?php foreach(['' => 'Any', 'signed' => 'Signed', 'queued' => 'Queued for retry', 'action' => 'Needs attention'] as $nv_k => $nv_label): ?>
+					<?php foreach(['' => 'Any', 'signed' => 'Signed', 'queued' => 'Queued for retry', 'action' => 'Needs attention', 'external' => 'Signed elsewhere'] as $nv_k => $nv_label): ?>
 						<option value="<?= $nv_k ?>"<?= $nv_frcs === $nv_k ? ' selected' : '' ?>><?= $nv_label ?></option>
 					<?php endforeach; ?>
 				</select>
@@ -157,7 +158,7 @@
                                 </span>
                             </td>
 							<?php if($nv_frcs_on): $nv_b = $nv_state_badges[$nv_states[(int)$row['id']] ?? ''] ?? null; ?>
-							<td class="text-center"><?php if($nv_b): ?><a href="./?page=invoices/view&id=<?= (int)$row['id'] ?>" class="badge badge-<?= $nv_b[0] ?> px-2 py-1"><?= $nv_b[1] ?></a><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
+							<td class="text-center"><?php if($nv_b): ?><a href="./?page=invoices/view&id=<?= (int)$row['id'] ?>" class="badge badge-<?= $nv_b[0] ?> px-2 py-1"><?= $nv_b[1] ?></a><?php if(isset($nv_external[(int)$row['id']])): ?><br><small class="text-muted text-nowrap"><?= htmlspecialchars($nv_external[(int)$row['id']]) ?></small><?php endif; ?><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
 							<?php endif; ?>
 							<td align="center">
 								 <button type="button" class="btn btn-flat p-1 btn-default btn-sm dropdown-toggle dropdown-icon" data-toggle="dropdown">
@@ -178,7 +179,7 @@
 				                    <a class="dropdown-item" href="./?page=payments/manage_payment&party_id=<?php echo $row['party_id'] ?>&invoice_id=<?php echo $row['id'] ?>"><span class="fa fa-money-bill-wave text-success"></span> Record Receipt</a>
 				                    <?php endif; ?>
 				                    <?php if(!in_array($row['status'], ['cancelled', 'draft'], true)): ?>
-				                    <a class="dropdown-item cancel_data" href="javascript:void(0)" data-id="<?php echo $row['id'] ?>"><span class="fa fa-ban text-warning"></span> Cancel invoice</a>
+				                    <a class="dropdown-item cancel_data" href="javascript:void(0)" data-id="<?php echo $row['id'] ?>" data-external="<?= htmlspecialchars($nv_external[(int)$row['id']] ?? '') ?>"><span class="fa fa-ban text-warning"></span> Cancel invoice</a>
 				                    <?php endif; ?>
 				                    <div class="dropdown-divider"></div>
 				                    <a class="dropdown-item delete_data" href="javascript:void(0)" data-id="<?php echo $row['id'] ?>"><span class="fa fa-trash text-danger"></span> Delete</a>
@@ -208,7 +209,8 @@
 		})
 		$('.cancel_data').click(function(){
 			var id = $(this).attr('data-id');
-			nvConfirm("Cancel this invoice? It is reversed in the ledger, its stock is returned and nothing stays owing. The invoice stays on record as cancelled.", function(){ cancel_invoice(id); });
+			var signedAt = $(this).attr('data-external');   // signed by another system: it must be refunded there
+			nvConfirm("Cancel this invoice? It is reversed in the ledger, its stock is returned and nothing stays owing. The invoice stays on record as cancelled." + (signedAt ? " Another system signed this sale: you must also refund " + signedAt + " in that system." : ""), function(){ cancel_invoice(id); });
 		})
 		$('.send_email').click(function(){
 			var id = $(this).attr('data-id');

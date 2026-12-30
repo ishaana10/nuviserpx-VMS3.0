@@ -49,6 +49,11 @@ if ($uq) {
                 <input type="checkbox" class="custom-control-input" id="vms_enabled" name="enabled" value="1" <?= !empty($cfg['enabled']) ? 'checked' : '' ?>>
                 <label class="custom-control-label" for="vms_enabled">Sign invoices and credit notes with FRCS</label>
             </div>
+            <div class="custom-control custom-switch mb-3">
+                <input type="checkbox" class="custom-control-input" id="vms_accept_external" name="accept_external" value="1" <?= !empty($cfg['accept_external']) ? 'checked' : '' ?>>
+                <label class="custom-control-label" for="vms_accept_external">Accept sales already signed by another system</label>
+                <small class="form-text text-muted">For a point of sale that signs with FRCS itself and then sends the sale here through the API. The ERP records its fiscal number and never signs that sale or its refunds: refunds are made in the system that signed it.</small>
+            </div>
             <button type="submit" class="btn btn-primary font-weight-bold"><i class="fas fa-save mr-1"></i> Save</button>
             <button type="button" class="btn btn-outline-secondary ml-1" id="vms-test"><i class="fas fa-sync mr-1"></i> Test connection / refresh tax labels</button>
         </form>

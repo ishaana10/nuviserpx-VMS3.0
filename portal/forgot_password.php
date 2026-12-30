@@ -4,6 +4,7 @@ $nvAuth = ['portal' => 'customer', 'heading' => 'Reset your password', 'sub' => 
 require_once(__DIR__ . '/_auth_top.php');
 ?>
         <form id="portal-forgot-frm" action="" method="post" novalidate>
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <div class="nv-field">
             <label for="forgot_email">Email</label>
             <input type="email" class="nv-input" id="forgot_email" name="email" autofocus autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="you@company.com" required>

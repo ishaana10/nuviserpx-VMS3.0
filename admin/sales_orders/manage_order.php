@@ -32,6 +32,11 @@ if (!isset($order_no)) {
     $order_no = '';   // numbered automatically when saved
 }
 
+// New lines start at the company's default tax rate; lines already on a document keep their own.
+$default_tax = (new \App\Services\TaxService($conn, $_settings))->defaultRate($is_po ? 'purchase' : 'sale');
+$default_tax_rate = number_format($default_tax, 2, '.', '');
+$vat_rate = $default_tax > 0 ? $default_tax : 12.5;
+
 // Preload active product catalog for fast product select
 $products_qry = $conn->query("SELECT * FROM `product_list` WHERE tenant_id = '{$tenant_id}' AND delete_flag = 0 AND status = 1 AND is_sold = 1 ORDER BY name ASC");
 $products_data = [];
@@ -198,7 +203,7 @@ while($p = $products_qry->fetch_assoc()){
 							</td>
 							<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="1" required></td>
 							<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="0.00" required></td>
-							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="15.00"></td>
+							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
 							<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="0.00" readonly></td>
 							<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 						</tr>
@@ -308,8 +313,8 @@ while($p = $products_qry->fetch_assoc()){
                             <div class="col-md-6 form-group">
                                 <label class="control-label font-weight-bold text-xs">Tax rate</label>
                                 <select name="tax_rate_value" id="item_modal_tax" class="form-control form-control-sm rounded-0">
-                                    <option value="15.00" selected>15% VAT on Income</option>
-                                    <option value="0.00">0% VAT Exempt</option>
+                                    <option value="<?= number_format($vat_rate, 2, '.', '') ?>" <?= $default_tax > 0 ? 'selected' : '' ?>><?= (float)$vat_rate ?>% VAT on Income</option>
+                                    <option value="0.00" <?= $default_tax > 0 ? '' : 'selected' ?>>0% VAT Exempt</option>
                                 </select>
                             </div>
                         </div>
@@ -554,7 +559,7 @@ while($p = $products_qry->fetch_assoc()){
 				</td>
 				<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="1" required></td>
 				<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="0.00" required></td>
-				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="15.00"></td>
+				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
 				<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="0.00" readonly></td>
 				<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 			</tr>`;

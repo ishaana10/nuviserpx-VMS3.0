@@ -460,6 +460,8 @@ final class Permissions
         'void_tax_return'       => ['tax_file'],
         // Invoices
         'save_invoice'          => ['invoices', 'save'],
+        // Also needs payments_create (and invoices_edit for a draft): checked in CashSaleService.
+        'cash_sale'             => ['invoices', 'create'],
         'delete_invoice'        => ['invoices', 'delete'],
         'cancel_invoice'        => ['invoices', 'delete'],
         'email_invoice'         => ['invoices', 'view'],

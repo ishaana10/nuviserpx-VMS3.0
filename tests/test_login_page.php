@@ -13,6 +13,8 @@ foreach (['login-view', 'forgot-view', 'otp-view', 'login-frm', 'forgot-frm', 'o
 check('field names kept', strpos($p, 'name="username"') !== false && strpos($p, 'name="password"') !== false && strpos($p, 'name="email"') !== false && strpos($p, 'name="otp_code"') !== false);
 check('back-to-sign-in links keep their class', substr_count($p, 'btn-login-toggle') >= 3);   // 2 links + the script's selector
 check('endpoints unchanged', strpos($p, 'Login.php?f=login') !== false && strpos($p, 'Login.php?f=request_otp') !== false && strpos($p, 'Login.php?f=reset_password_otp') !== false);
+// dist/js/script.js binds #login-frm too: a second post would be refused and take the signed-in cookie with it.
+check('the sign-in form posts once', strpos($p, "$('#login-frm').off('submit').on('submit'") !== false);
 check('employee portal link kept', strpos($p, 'portal/employee_login.php') !== false);
 
 // --- corporate look: navy panel, blue action, gold accent, logo from settings

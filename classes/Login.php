@@ -75,6 +75,12 @@ class Login extends DBConnection {
 				}
 			}
 
+			// Said only to someone who knows the password. Super administrators are never locked out.
+			if ($authenticated && (int)$res['type'] !== 1 && \App\Support\TenantAccess::closed($this->conn, (int)$res['tenant_id'])) {
+				$throttle->clear('login', $username);
+				return json_encode(array('status'=>'failed', 'msg'=>\App\Support\TenantAccess::STAFF_MESSAGE));
+			}
+
 			if ($authenticated) {
 				session_regenerate_id(true);
 
@@ -278,6 +284,20 @@ class Login extends DBConnection {
 }
 $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
 $auth = new Login();
+// The forms must POST with the page's security token. Answered so that the form can show the message.
+if (in_array($action, ['login', 'client_login', 'request_otp', 'reset_password_otp'], true)
+	&& ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$_settings->verify_csrf())) {
+	if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); }
+	echo json_encode(['status' => 'failed', 'msg' => 'This page has expired. Refresh it and try again.']);
+	exit;
+}
+// The sign-out links carry the token, so another site cannot sign somebody out.
+if (in_array($action, ['logout', 'client_logout'], true)
+	&& (!empty($_SESSION['userdata']) || !empty($_SESSION['customer_portal']) || !empty($_SESSION['employee_portal']))
+	&& !hash_equals($_settings->csrf_token(), is_string($_GET['csrf_token'] ?? null) ? $_GET['csrf_token'] : '')) {
+	redirect($action === 'client_logout' ? 'portal/' : 'admin/');
+	exit;
+}
 switch ($action) {
 	case 'login':
 		echo $auth->login();

@@ -98,7 +98,8 @@ final class CustomerPortal
             $q->bind_param('ii', $uid, $pid);
             $q->execute();
             $r = $q->get_result()->fetch_assoc();
-            return $r ? ['party_id' => $pid, 'tenant_id' => (int)$r['tenant_id'], 'portal_user_id' => $uid, 'preview' => false] : null;
+            return $r && !TenantAccess::closed($conn, (int)$r['tenant_id'])
+                ? ['party_id' => $pid, 'tenant_id' => (int)$r['tenant_id'], 'portal_user_id' => $uid, 'preview' => false] : null;
         }
 
         // Super Administrator previewing a customer's portal (admin/developer/portal_preview.php).

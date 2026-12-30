@@ -37,6 +37,13 @@ $fon = $fcan && $fsvc->enabled($fiscalTenant);
                 <p class="small mb-1 no-print"><span class="badge badge-success">Signed by FRCS</span> <?= htmlspecialchars($fkind) ?>: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b></p>
                 <?= \App\Support\FiscalReceipt::html($fd) ?>
             </div>
+        <?php elseif ($fd['status'] === 'external'): ?>
+            <div class="mb-2">
+                <?php if (!empty($fiscalStaff)): ?><span class="badge badge-primary">Signed elsewhere</span><?php endif; ?>
+                FRCS fiscal number: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b>
+                <?php if (!empty($fd['sdc_time'])): ?><span class="text-muted small">(<?= htmlspecialchars((string)$fd['sdc_time']) ?>)</span><?php endif; ?>
+                <?php if (!empty($fiscalStaff)): ?><div class="small text-muted no-print">Another system signed this sale. To refund it, use that system: the ERP does not sign a refund for it.</div><?php endif; ?>
+            </div>
         <?php else: ?>
             <div class="alert alert-warning text-left no-print">
                 <b><?= htmlspecialchars($fkind) ?>: <?= $fd['status'] === 'pending' ? 'waiting for FRCS to confirm' : 'not signed by FRCS' ?>.</b>

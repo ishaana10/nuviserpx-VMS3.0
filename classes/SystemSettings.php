@@ -570,6 +570,11 @@ $_settings = new SystemSettings();
 $_settings->load_system_info();
 $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
 $sysset = new SystemSettings();
+// This runs on every page that loads this file, so a link with ?f= must never reach these.
+if (in_array($action, ['update_settings', 'send_test_email', 'switch_tenant'], true) && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+	http_response_code(405);
+	exit((string)json_encode(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.']));
+}
 switch ($action) {
 	case 'update_settings':
 		$sysset->require_super_admin();

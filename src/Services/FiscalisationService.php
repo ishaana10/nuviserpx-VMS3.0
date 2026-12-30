@@ -13,6 +13,9 @@ use mysqli;
  * A document is 'signed' (FRCS returned a fiscal number), 'failed' (certainly not signed) or 'pending' (sent, no
  * usable answer: FRCS may have signed it). A pending document is looked up by its RequestId before anything is sent
  * again. The request is stored before it leaves, and signing never runs inside an accounting transaction.
+ *
+ * A document is 'external' when another system (a POS) signed the sale and sent it here with its fiscal number: the
+ * ERP records that number and never signs the sale, a copy of it or a refund of it.
  */
 final class FiscalisationService
 {
@@ -95,6 +98,9 @@ final class FiscalisationService
             if ($d['status'] === 'pending') {
                 return 'FRCS may already have signed this. Retry fiscal signing first to find out.';
             }
+            if ($d['status'] === 'external') {
+                return "This sale was signed by another system ({$d['sdc_invoice_number']}), so it cannot be changed or deleted here. To refund it, use the system that signed it.";
+            }
         }
         return null;
     }
@@ -127,7 +133,7 @@ final class FiscalisationService
             return 'A draft is not a fiscal invoice. Issue it before printing or emailing.';
         }
         $orig = $this->find($tenantId, 'invoice', $sourceId, 'normal', 'sale');
-        if ($inv['status'] === 'cancelled' || ($orig && $orig['status'] === 'signed') || $this->beforeGoLive($tenantId, $inv)) {
+        if ($inv['status'] === 'cancelled' || ($orig && in_array($orig['status'], ['signed', 'external'], true)) || $this->beforeGoLive($tenantId, $inv)) {
             return null;
         }
         return 'This is waiting for FRCS to sign it, so it cannot be printed or emailed yet.';
@@ -140,13 +146,110 @@ final class FiscalisationService
         return $at !== '' && (string)($inv['date_created'] ?? '') < $at;
     }
 
+    /* ---------------------------------------------------------------- signed elsewhere */
+
+    /**
+     * Check the fiscal number (and time) an outside system sends with a sale it has already signed.
+     *
+     * @return array{number?:string,time?:?string,error?:string} empty when none was sent
+     */
+    public function externalInput(int $tenantId, mixed $number, mixed $time): array
+    {
+        if ($number === null || $number === '') {
+            return $time === null || $time === '' ? [] : ['error' => 'fiscal_time can only be sent together with fiscal_invoice_number.'];
+        }
+        if (!Features::vms() || !(int)((new VmsSettingsService($this->conn))->get($tenantId)['accept_external'] ?? 0)) {
+            return ['error' => 'fiscal_invoice_number is not accepted: this company has not switched on "Accept sales already signed by another system" in the FRCS VMS settings.'];
+        }
+        $number = is_string($number) ? strtoupper(trim($number)) : '';
+        if (!preg_match('/^[A-Z0-9]{8}-[A-Z0-9]{8}-[1-9][0-9]{0,9}$/D', $number) || str_starts_with($number, 'XXXXXXXX-')) {
+            return ['error' => 'fiscal_invoice_number must be an FRCS fiscal number such as 45KNFVDE-B3M3WRO0-12.'];
+        }
+        if ($time === null || $time === '') {
+            return ['number' => $number, 'time' => null];
+        }
+        if (!is_string($time) || !preg_match('/^(\d{4})-(\d\d)-(\d\d)[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,7})?)?(Z|[+-]\d\d:?\d\d)?$/D', $time, $m)
+            || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+            return ['error' => 'fiscal_time must be a date and time such as 2026-03-10T10:00:00+12:00.'];
+        }
+        return ['number' => $number, 'time' => $time];
+    }
+
+    /**
+     * Save a sale that was signed elsewhere. $write inserts or releases the invoice and returns its id (0 when it
+     * could not). It runs in one transaction with the fiscal record, so the queue never sees the sale without it and
+     * signs it a second time. One request at a time per company, so a number is taken only once.
+     *
+     * @param callable():int $write
+     * @return array{id?:int,used_by?:int,failed?:bool}
+     */
+    public function recordExternal(int $tenantId, string $number, ?string $time, callable $write): array
+    {
+        $lock = $this->conn->real_escape_string('fiscalext:' . substr(md5((string)($this->conn->query('SELECT DATABASE()')->fetch_row()[0] ?? '')), 0, 8) . ":{$tenantId}");
+        $got = $this->conn->query("SELECT GET_LOCK('{$lock}', 20)");
+        if (!$got || (int)$got->fetch_row()[0] !== 1) {
+            return ['failed' => true];
+        }
+        try {
+            $s = $this->conn->prepare('SELECT source_type, source_id FROM fiscal_documents WHERE tenant_id = ? AND sdc_invoice_number = ? LIMIT 1');
+            $s->bind_param('is', $tenantId, $number);
+            $s->execute();
+            if ($used = $s->get_result()->fetch_assoc()) {
+                return ['used_by' => $used['source_type'] === 'invoice' ? (int)$used['source_id'] : 0];
+            }
+            $this->conn->begin_transaction();
+            $done = false;
+            try {
+                $id = $write();
+                if ($id > 0) {
+                    $rid = bin2hex(random_bytes(16));
+                    $uid = $this->userId ?: null;
+                    $r = $this->conn->prepare("INSERT INTO fiscal_documents (tenant_id, source_type, source_id, request_id, status, sdc_invoice_number, sdc_time, total, created_by)
+                        SELECT tenant_id, 'invoice', id, ?, 'external', ?, ?, total, ? FROM invoice_list WHERE id = ? AND tenant_id = ?");
+                    $r->bind_param('sssiii', $rid, $number, $time, $uid, $id, $tenantId);
+                    $done = $r->execute() && $r->affected_rows === 1 && $this->conn->commit();
+                }
+            } finally {
+                if (!$done) {
+                    $this->conn->rollback();
+                }
+            }
+            return $done ? ['id' => $id] : ['failed' => true];
+        } finally {
+            $this->conn->query("SELECT RELEASE_LOCK('{$lock}')");
+        }
+    }
+
+    /**
+     * The fiscal numbers of the listed invoices that were signed elsewhere.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,string>
+     */
+    public function externalNumbers(int $tenantId, array $invoiceIds): array
+    {
+        if (!$invoiceIds) {
+            return [];
+        }
+        $q = $this->conn->query("SELECT source_id, sdc_invoice_number FROM fiscal_documents WHERE tenant_id = {$tenantId} AND status = 'external' AND source_type = 'invoice'
+            AND source_id IN (" . implode(',', array_map('intval', $invoiceIds)) . ')');
+        return array_map('strval', array_column($q ? $q->fetch_all(MYSQLI_ASSOC) : [], 'sdc_invoice_number', 'source_id'));
+    }
+
+    /** The answer for a refund of a sale signed elsewhere: nothing is recorded or sent. */
+    private static function refundElsewhere(array $sale): array
+    {
+        return ['status' => 'external', 'sdc_invoice_number' => $sale['sdc_invoice_number'],
+            'error_message' => "The ERP does not sign a refund for this sale, because another system signed it. Refund {$sale['sdc_invoice_number']} in that system."];
+    }
+
     /* ---------------------------------------------------------------- signing */
 
     /** Sign an issued invoice (a normal sale). Returns the fiscal record, or null when there is nothing to sign. */
     public function signInvoice(int $tenantId, int $invoiceId, bool $issuing = false): ?array
     {
         $existing = $this->find($tenantId, 'invoice', $invoiceId, 'normal', 'sale');
-        if ($existing && $existing['status'] === 'signed') {
+        if ($existing && in_array($existing['status'], ['signed', 'external'], true)) {
             return $existing;
         }
         if (!$this->enabled($tenantId)) {
@@ -159,10 +262,13 @@ final class FiscalisationService
         return $this->sign($tenantId, 'invoice', $invoiceId, 'normal', 'sale', 0, fn () => $this->invoiceRequest($tenantId, $inv));
     }
 
-    /** The fiscal refund for a cancelled invoice. Null when the invoice was never signed. */
+    /** The fiscal refund for a cancelled invoice. Null when the invoice was never signed; 'external' when it must be made elsewhere. */
     public function refundInvoice(int $tenantId, int $invoiceId): ?array
     {
         $orig = $this->find($tenantId, 'invoice', $invoiceId, 'normal', 'sale');
+        if ($orig && $orig['status'] === 'external') {
+            return self::refundElsewhere($orig);
+        }
         if (!$orig || $orig['status'] !== 'signed') {
             return null;
         }
@@ -200,9 +306,12 @@ final class FiscalisationService
         if ($existing && $existing['status'] === 'signed') {
             return $existing;
         }
+        $q = $this->conn->query('SELECT document_id FROM credit_notes WHERE id = ' . $noteId . ' AND tenant_id = ' . $tenantId . " AND note_type = 'credit' AND status = 'issued'");
+        $sold = $this->find($tenantId, 'invoice', (int)($q ? ($q->fetch_row()[0] ?? 0) : 0), 'normal', 'sale');
+        if ($sold && $sold['status'] === 'external') {
+            return self::refundElsewhere($sold);
+        }
         if (!$this->enabled($tenantId)) {
-            $q = $this->conn->query('SELECT document_id FROM credit_notes WHERE id = ' . $noteId . ' AND tenant_id = ' . $tenantId . " AND note_type = 'credit' AND status = 'issued'");
-            $sold = $this->find($tenantId, 'invoice', (int)($q ? ($q->fetch_row()[0] ?? 0) : 0), 'normal', 'sale');
             if (!$sold || $sold['status'] !== 'signed') {
                 return null;
             }
@@ -226,7 +335,7 @@ final class FiscalisationService
         $s->bind_param('ii', $documentId, $tenantId);
         $s->execute();
         $d = $s->get_result()->fetch_assoc();
-        if (!$d || in_array($d['status'], ['signed', 'void'], true) || ($d['status'] !== 'pending' && !$this->enabled($tenantId))) {
+        if (!$d || in_array($d['status'], ['signed', 'void', 'external'], true) || ($d['status'] !== 'pending' && !$this->enabled($tenantId))) {
             return $d ?: null;
         }
         $id = (int)$d['source_id'];
@@ -306,7 +415,8 @@ final class FiscalisationService
 
     /**
      * The FRCS state shown for each invoice in a list: signed, refunded, queued (will be retried by itself), action
-     * (someone has to fix something) or '' (no fiscal receipt applies). Credit notes count towards their invoice.
+     * (someone has to fix something), external (signed by another system) or '' (no fiscal receipt applies). Credit
+     * notes count towards their invoice.
      *
      * @param list<array<string,mixed>> $invoices rows of invoice_list
      * @return array<int,string>
@@ -335,7 +445,9 @@ final class FiscalisationService
             $waiting = null;
             $sold = $back = 0.0;
             foreach ($docs[$id] ?? [] as $d) {
-                if ($d['status'] === 'signed') {
+                if ($d['status'] === 'external') {
+                    $state = 'external';
+                } elseif ($d['status'] === 'signed') {
                     if ($d['invoice_type'] === 'normal') {
                         $state = 'signed';
                         $d['transaction_type'] === 'refund' ? $back += abs((float)$d['total']) : $sold += abs((float)$d['total']);
@@ -368,6 +480,7 @@ final class FiscalisationService
             'signed' => ' AND ' . $doc("f.status = 'signed'") . ' AND NOT ' . $doc("f.status IN ('failed','pending')"),
             'queued' => ' AND (' . $doc("f.status IN ('failed','pending') AND f.needs_action = 0") . " OR {$unrecorded})",
             'action' => ' AND ' . $doc("f.status IN ('failed','pending') AND f.needs_action = 1"),
+            'external' => ' AND ' . $doc("f.status = 'external'"),
             default  => '',
         };
     }
@@ -387,7 +500,7 @@ final class FiscalisationService
             $this->clearsByItself = false;
             $doc = $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo)
                 ?? $this->open($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
-            if (!$doc || in_array($doc['status'], ['signed', 'void'], true)) {
+            if (!$doc || in_array($doc['status'], ['signed', 'void', 'external'], true)) {
                 return $doc;
             }
             $docId = (int)$doc['id'];
@@ -643,6 +756,9 @@ final class FiscalisationService
             return 'The invoice for this credit note was not found.';
         }
         $orig = $this->find($tenantId, 'invoice', (int)$inv['id'], 'normal', 'sale');
+        if ($orig && $orig['status'] === 'external') {
+            return self::refundElsewhere($orig)['error_message'];
+        }
         if ($orig && $orig['status'] !== 'signed') {
             $this->clearsByItself = $orig['status'] === 'pending' || !(int)$orig['needs_action'];
             return 'Sign the original invoice first.';

@@ -19,6 +19,7 @@ require_once(__DIR__ . '/_auth_top.php');
         <div class="nv-center"><a href="forgot_password.php" class="nv-link">Request a new link</a></div>
 <?php else: ?>
         <form id="portal-reset-frm" action="" method="post" novalidate>
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <input type="hidden" name="token" value="<?php echo htmlspecialchars($token) ?>">
           <div class="nv-field">
             <label for="reset_password">New password</label>

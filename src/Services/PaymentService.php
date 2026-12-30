@@ -646,6 +646,8 @@ class PaymentService
 
         $sys_info = \App\Support\TenantDocFormat::emailInfo($this->settings->tenant_branding(), (string)$this->settings->base_currency(), (string)$this->settings->currency_tag());
 
+        $payment['fiscal_note'] = \App\Support\PaymentFiscalNote::forPayment($this->conn, (int)$tenant_id, $id);
+
         $send = Emailer::send_payment_receipt_email($email_to, $payment, $allocations, $sys_info, $this->receiptPdf((int)$id));
         if ($send) {
             return json_encode(['status' => 'success', 'msg' => "Payment Receipt #{$payment['payment_no']} sent successfully to {$email_to}."]);
@@ -715,6 +717,7 @@ class PaymentService
             $applied = $ar ? $ar->fetch_all(MYSQLI_ASSOC) : [];
             $customer = ['name' => $pay['party_name'], 'address' => $pay['party_address'], 'tin' => $pay['party_tin']];
             $currency = trim((string)($pay['currency'] ?? '')) !== '' ? (string)$pay['currency'] : (string)$this->settings->base_currency($tenantId);
+            $pay['fiscal_note'] = \App\Support\PaymentFiscalNote::forPayment($this->conn, $tenantId, $id);
             $data = \App\Support\ReceiptPdf::render($pay, [], $customer, \App\Support\TenantDocFormat::letterhead($this->conn, $tenantId), $currency,
                 \App\Support\TenantDocFormat::template($this->conn, $tenantId), $applied);
             return ['name' => \App\Support\ReceiptPdf::filename((string)$pay['payment_no']), 'data' => $data];

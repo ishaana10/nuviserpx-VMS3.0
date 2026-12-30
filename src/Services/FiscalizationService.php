@@ -58,7 +58,7 @@ class FiscalizationService
             return self::reply(false, 'The certificate file could not be uploaded. It must be under 100 KB.');
         }
         $in = [];
-        foreach (['environment', 'vsdc_url', 'pfx_password', 'pac', 'enabled', 'pos_number'] as $k) {
+        foreach (['environment', 'vsdc_url', 'pfx_password', 'pac', 'enabled', 'pos_number', 'accept_external'] as $k) {
             $in[$k] = is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
         }
         $problem = (new VmsSettingsService($this->conn))->save($this->tenantId(), $in, $pfx, $ca);
@@ -128,6 +128,9 @@ class FiscalizationService
         if (($d['status'] ?? '') === 'signed') {
             $this->settings->log_audit('Signed with FRCS', 'VMS Integration', (string)$d['sdc_invoice_number']);
             return self::reply(true, 'Signed by FRCS: ' . $d['sdc_invoice_number']);
+        }
+        if (($d['status'] ?? '') === 'external') {
+            return self::reply(false, 'This sale was signed by another system, so the ERP does not sign it.');
         }
         return self::reply(false, 'Not signed by FRCS: ' . (string)($d['error_message'] ?? 'try again shortly.'));
     }

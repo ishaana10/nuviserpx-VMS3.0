@@ -135,6 +135,9 @@ class CustomerPortalService
             $throttle->record('customer_register', $_SERVER['REMOTE_ADDR'] ?? 'cli');
             return json_encode(['status' => 'failed', 'msg' => 'Invalid or expired invitation link.']);
         }
+        if (\App\Support\TenantAccess::closed($this->conn, (int)$user['tenant_id'])) {
+            return json_encode(['status' => 'failed', 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE]);
+        }
         $hashed_pass = password_hash($password, PASSWORD_BCRYPT);
         $uid = (int)$user['id'];
         $upd = $this->conn->prepare("UPDATE `customer_portal_users` SET `password` = ?, `status` = 1, `invite_token` = NULL, `invite_expires_at` = NULL WHERE id = ?");
@@ -178,6 +181,10 @@ class CustomerPortalService
         $user = $stmt->get_result()->fetch_assoc();
 
         if ($user && password_verify($password, $user['password'])) {
+            if (\App\Support\TenantAccess::closed($this->conn, (int)$user['tenant_id'])) {
+                $throttle->clear('customer_login', $email);
+                return json_encode(['status' => 'failed', 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE]);
+            }
             if (session_status() === PHP_SESSION_ACTIVE) { session_regenerate_id(true); } // a session id planted before sign-in is useless afterwards
             $_SESSION['customer_portal'] = [
                 'id' => $user['id'],

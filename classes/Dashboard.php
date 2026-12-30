@@ -51,6 +51,9 @@ $service->yearEndMonth = max(1, min(12, (int)($_settings->info('fiscal_year_end_
 $service->ensureTable();
 
 $action = strtolower($_GET['f'] ?? '');
+if (in_array($action, ['create', 'save', 'delete', 'reorder'], true) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    dash_out(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.'], 405);
+}
 
 switch ($action) {
     case 'list':

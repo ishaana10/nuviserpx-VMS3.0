@@ -52,11 +52,19 @@ if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
             <div class="col-md-6 form-group">
                 <label for="tax_rate" class="control-label font-weight-bold">Default Tax Rate</label>
                 <select name="tax_rate" id="tax_rate" class="form-control form-control-sm" required>
-                    <option value="Tax on Sales (0%)" <?= isset($tax_rate) && $tax_rate == 'Tax on Sales (0%)' ? 'selected' : '' ?>>Tax on Sales (0%)</option>
-                    <option value="Tax on Purchases (0%)" <?= isset($tax_rate) && $tax_rate == 'Tax on Purchases (0%)' ? 'selected' : '' ?>>Tax on Purchases (0%)</option>
-                    <option value="Tax Exempt (0%)" <?= isset($tax_rate) && $tax_rate == 'Tax Exempt (0%)' ? 'selected' : '' ?>>Tax Exempt (0%)</option>
-                    <option value="VAT on Sales (15%)" <?= isset($tax_rate) && $tax_rate == 'VAT on Sales (15%)' ? 'selected' : '' ?>>VAT on Sales (15%)</option>
-                    <option value="VAT on Purchases (15%)" <?= isset($tax_rate) && $tax_rate == 'VAT on Purchases (15%)' ? 'selected' : '' ?>>VAT on Purchases (15%)</option>
+                    <?php
+                    // VAT at the company's default rates; an account saved with another rate keeps it.
+                    $nv_tax = new \App\Services\TaxService($conn, $_settings);
+                    $tax_options = ['Tax on Sales (0%)', 'Tax on Purchases (0%)', 'Tax Exempt (0%)',
+                        'VAT on Sales (' . (float)($nv_tax->defaultRate('sale') ?: 12.5) . '%)',
+                        'VAT on Purchases (' . (float)($nv_tax->defaultRate('purchase') ?: 12.5) . '%)'];
+                    $cur_tax = (string)($tax_rate ?? '');
+                    if ($cur_tax !== '' && !in_array($cur_tax, $tax_options, true)) {
+                        $tax_options[] = $cur_tax;
+                    }
+                    foreach ($tax_options as $opt): ?>
+                        <option value="<?= htmlspecialchars($opt) ?>" <?= $cur_tax === $opt ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
         </div>

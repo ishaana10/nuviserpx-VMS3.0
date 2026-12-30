@@ -139,6 +139,7 @@ final class VmsSettingsService
         if ($enabled && ($pfxEnc === '' || $pacEnc === '')) {
             return 'Upload the certificate and enter the PAC before switching fiscal signing on.';
         }
+        $external = array_key_exists('accept_external', $in) ? (int)!empty($in['accept_external']) : (int)($cur['accept_external'] ?? 0);
         // Updated in place so the tax labels already read are kept. enabled_at is when signing was (last) switched on.
         $newEnv = ($cur['environment'] ?? $env) !== $env ? 1 : 0;
         $startsNow = $enabled && empty($cur['enabled']) ? 1 : 0;
@@ -154,8 +155,8 @@ final class VmsSettingsService
         if ($startsNow) {
             $this->conn->query('UPDATE vms_settings SET enabled_at = NOW() WHERE tenant_id = ' . $tenantId);
         }
-        $f = $this->conn->prepare('UPDATE vms_settings SET cert_fingerprint = ? WHERE tenant_id = ?');
-        $f->bind_param('si', $print, $tenantId);
+        $f = $this->conn->prepare('UPDATE vms_settings SET cert_fingerprint = ?, accept_external = ? WHERE tenant_id = ?');
+        $f->bind_param('sii', $print, $external, $tenantId);
         $f->execute();
         if ($newEnv) {
             $this->conn->query('UPDATE vms_settings SET tax_rates_json = NULL, tax_rates_at = NULL WHERE tenant_id = ' . $tenantId);

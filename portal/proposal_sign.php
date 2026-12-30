@@ -145,6 +145,7 @@ $items = $conn->query("SELECT * FROM `sales_order_items` WHERE sales_order_id = 
             </div>
             <div class="card-body">
                 <form id="e-sign-form">
+                  <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
                     <input type="hidden" name="sales_order_id" value="<?= $id ?>">
                     <input type="hidden" name="sign_token" value="<?= htmlspecialchars($sign_token, ENT_QUOTES) ?>">
                     <input type="hidden" name="tenant_id" value="<?= $tenant_id ?>">
