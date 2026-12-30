@@ -103,6 +103,17 @@ $status_class = [
 ][$invoice['status']] ?? 'secondary';
 ?>
 
+<?php
+// A signed sale is shown as the fiscal invoice itself, in place of the ERP's own item lines and totals.
+$fiscalSale = $fiscalSaleParts = null;
+if ($fiscalSigned) {
+    foreach ((new \App\Services\FiscalisationService($conn))->documents((int)$tenant_id, 'invoice', $id) as $fd) {
+        if ($fd['status'] === 'signed' && $fd['invoice_type'] === 'normal' && $fd['transaction_type'] === 'sale' && ($fp = \App\Support\FiscalJournal::of($fd)) !== null) {
+            [$fiscalSale, $fiscalSaleParts] = [$fd, $fp];
+        }
+    }
+}
+?>
 <style>
     :root {
         --inv-bg: <?= htmlspecialchars($tmpl['bg_color']) ?>;
@@ -268,6 +279,9 @@ $status_class = [
         </div>
 
         <!-- Line Items Table -->
+        <?php if ($fiscalSale !== null): ?>
+            <?= \App\Support\FiscalInvoiceHtml::block($fiscalSale, $fiscalSaleParts, array_column($items->fetch_all(MYSQLI_ASSOC), 'description')) ?>
+        <?php else: ?>
         <div class="table-responsive mb-4">
             <table class="table inv-table table-striped table-sm">
                 <thead>
@@ -302,6 +316,7 @@ $status_class = [
                 </tbody>
             </table>
         </div>
+        <?php endif; ?>
 
         <!-- Totals Summary -->
         <div class="row">
@@ -353,6 +368,9 @@ $status_class = [
             </div>
 
             <div class="col-md-5">
+                <?php if ($fiscalSale !== null && !$is_fc): // FRCS figures are above; only what is owing is added ?>
+                <?php if ((float)$invoice['balance'] > 0): ?><div class="text-right font-weight-bold h5 text-danger"><small class="d-block text-muted">Your account with us</small>Balance Due: <?= number_format($invoice['balance'], 2) ?></div><?php endif; ?>
+                <?php else: ?>
                 <div class="card border shadow-none bg-light p-3">
                     <div class="d-flex justify-content-between mb-2">
                         <span class="text-muted">Subtotal:</span>
@@ -385,6 +403,7 @@ $status_class = [
                         <strong class="font-weight-bold h5 text-danger"><?= $is_fc ? $cc.number_format($fc_bal, 2) : '$'.number_format($invoice['balance'], 2) ?></strong>
                     </div>
                 </div>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -430,7 +449,7 @@ $status_class = [
         });
         </script>
         <?php if (\App\Support\Features::vms()) {
-            $fiscalTenant = (int)$tenant_id; $fiscalInvoiceId = $id; $fiscalStaff = true;
+            $fiscalTenant = (int)$tenant_id; $fiscalInvoiceId = $id; $fiscalStaff = true; $fiscalShownId = (int)($fiscalSale['id'] ?? 0);
             include __DIR__ . '/fiscal_panel.inc.php';
         } ?>
         <div class="row mt-5 pt-4">

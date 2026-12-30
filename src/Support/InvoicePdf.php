@@ -36,7 +36,7 @@ final class InvoicePdf
      * @param array $customer  party: name, party_code, address, tin, email
      * @param array $brand     tenant_branding(): name, email, phone, address, logo
      * @param array $tmpl      invoice template: label_color, footer_notes
-     * @param array $fiscal    signed fiscal_documents rows; each is printed on its own page as FRCS's receipt
+     * @param array $fiscal    signed fiscal_documents rows; drawn in the company's format (see FiscalInvoicePdf)
      */
     public static function render(array $invoice, array $items, array $customer, array $brand, array $tmpl, string $currency, array $fiscal = [], bool $reprint = false): string
     {
@@ -53,6 +53,27 @@ final class InvoicePdf
         $pdf->AliasNbPages('{nb}');
         $pdf->SetTitle($t('Invoice ' . (string)$invoice['invoice_no']));
         $pdf->footerText = $t((string)($brand['name'] ?? '') . ' - Invoice ' . (string)$invoice['invoice_no']);
+
+        // A signed sale IS the invoice: each signed document is drawn in the company's format. When FRCS's text
+        // cannot be read in full, the invoice is followed by that text unchanged, so nothing is ever left out.
+        $parts = array_map([FiscalJournal::class, 'of'], $fiscal);
+        $integrated = false;
+        foreach ($fiscal as $i => $d) {
+            if (($d['source_type'] ?? '') === 'invoice' && ($d['transaction_type'] ?? '') === 'sale' && $parts[$i] !== null) {
+                $integrated = true;
+            }
+        }
+        if ($integrated) {
+            foreach ($fiscal as $i => $d) {
+                if ($parts[$i] === null) {
+                    self::fiscalPage($pdf, $d);
+                    continue;
+                }
+                $sale = ($d['source_type'] ?? '') === 'invoice' && ($d['transaction_type'] ?? '') === 'sale';
+                FiscalInvoicePdf::draw($pdf, $tp, $brand, $d, $parts[$i], self::extra($invoice, $items, $customer, $brand, $tmpl, $sale, $currency));
+            }
+            return $pdf->Output('S');
+        }
         $pdf->AddPage();
         $pdf->letterhead($brand);
 
@@ -224,11 +245,31 @@ final class InvoicePdf
             $pdf->MultiCell(0, 4.8, $t(mb_substr(trim($txt), 0, 1500)));
         }
 
-        foreach ($fiscal as $doc) {
-            self::fiscalPage($pdf, $doc);
+        foreach ($fiscal as $i => $doc) {
+            if ($parts[$i] === null) {
+                self::fiscalPage($pdf, $doc);
+            } else {
+                FiscalInvoicePdf::draw($pdf, $tp, $brand, $doc, $parts[$i], ['customer' => $customer]);
+            }
         }
 
         return $pdf->Output('S');
+    }
+
+    /** What the company adds around a signed document: customer, line descriptions, what is owing, notes. */
+    private static function extra(array $invoice, array $items, array $customer, array $brand, array $tmpl, bool $sale, string $currency): array
+    {
+        if (!$sale) {
+            return ['customer' => $customer, 'notes' => ['' => (string)($tmpl['footer_notes'] ?? '')]];
+        }
+        $account = (float)($invoice['balance'] ?? 0) > 0 ? ['Balance due' => trim($currency, '() ') . ' ' . self::money((float)$invoice['balance'])] : [];
+        if ($account && !empty($invoice['due_date'])) {
+            $account['Due date'] = date('d M Y', strtotime((string)$invoice['due_date']));
+        }
+        return ['customer' => $customer, 'account' => $account,
+            'refs' => ['Invoice no.' => '#' . (string)$invoice['invoice_no'], 'Date' => date('d M Y', strtotime((string)$invoice['invoice_date']))],
+            'descriptions' => array_column($items, 'description'),
+            'notes' => ['Notes' => (string)($invoice['notes'] ?? ''), 'How to pay' => (string)($brand['bank_details'] ?? ''), '' => (string)($tmpl['footer_notes'] ?? '')]];
     }
 
     /** The FRCS journal line for line in a 40-column monospace block, with the QR code at 45 mm. */

@@ -39,10 +39,14 @@ $fprinted = !array_filter($fsets, static fn (array $s): bool => (bool)array_filt
         }
         if ($fd['status'] === 'signed'):
             $fsigned = $fsigned || $fd['invoice_type'] === 'normal'; ?>
-            <div class="d-inline-block align-top">
+            <div class="d-block">
                 <p class="small mb-1 no-print"><span class="badge badge-success">Signed by FRCS</span> <?= htmlspecialchars($fkind) ?>: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b></p>
-                <?php if (!empty($fiscalStaff)): ?>
-                <?= \App\Support\FiscalReceipt::html($fd) ?>
+                <?php if (!empty($fiscalStaff)):
+                    // The sale is already drawn as the invoice above; a copy needs only its number here.
+                    $fparts = \App\Support\FiscalJournal::of($fd);
+                    if ((int)$fd['id'] !== ($fiscalShownId ?? 0) && !($fparts !== null && $fd['invoice_type'] === 'copy')): ?>
+                <?= $fparts !== null ? \App\Support\FiscalInvoiceHtml::block($fd, $fparts) : \App\Support\FiscalReceipt::html($fd) ?>
+                <?php endif; ?>
                 <?php else:
                     // The customer gets the receipt itself in the PDF, which marks every reprint as a copy.
                     $fp = \App\Support\FiscalReceipt::parts($fd); ?>

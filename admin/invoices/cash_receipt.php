@@ -72,7 +72,14 @@ $e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBS
         <a href="../?page=invoices/view&amp;id=<?= $id ?>">Open invoice</a>
     </div>
     <?php if ($sale !== null): ?>
+        <?php // The company's own logo above, and its footer note below, the FRCS receipt.
+        $brand = \App\Support\TenantDocFormat::letterhead($conn, $tenant);
+        $footer = trim(\App\Support\TenantDocFormat::template($conn, $tenant)['footer_notes']); ?>
+        <?php if ($brand['logo'] !== '' && is_file(base_app . explode('?', $brand['logo'])[0])): ?>
+            <div><img src="<?= $e(validate_image($brand['logo'])) ?>" alt="<?= $e($brand['name']) ?>" style="max-width:60mm;max-height:22mm;margin-bottom:4px"></div>
+        <?php endif; ?>
         <?= \App\Support\FiscalReceipt::html($sale) ?>
+        <?php if ($footer !== ''): ?><div style="width:72mm;margin:6px auto;font-size:11px;white-space:pre-line"><?= $e($footer) ?></div><?php endif; ?>
         <script>window.addEventListener('load', function () { window.print(); });</script>
     <?php else: ?>
         <p><?= $e((string)$hold) ?></p>
