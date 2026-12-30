@@ -502,6 +502,7 @@ Class Users extends DBConnection {
 	 */
 	public function get_tenant_options(){
 		$this->settings->require_permission('users_manage');
+		$this->settings->require_csrf();
 
 		$is_super  = $this->settings->is_super_admin();
 		$tenant_id = ($is_super && !empty($_POST['tenant_id']))
@@ -633,6 +634,11 @@ Class Users extends DBConnection {
 
 $users = new users();
 $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
+// Every caller posts; a link must not run any of these. The handlers check the token.
+if ($action !== 'none' && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+	http_response_code(405);
+	exit((string)json_encode(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.']));
+}
 switch ($action) {
 	case 'save':
 		echo $users->save_users();

@@ -171,7 +171,7 @@ if(preg_match_all('/class="dropdown-item[^"]*"/', $__create_html) > 0) echo $__c
                     <div class="dropdown-divider"></div>
                     <a class="dropdown-item" href="<?php echo base_url.'admin/?page=user/change_password' ?>"><span class="fas fa-key"></span> Change Password</a>
                     <div class="dropdown-divider"></div>
-                    <a class="dropdown-item" href="<?php echo base_url.'/classes/Login.php?f=logout' ?>"><span class="fas fa-sign-out-alt"></span> Logout</a>
+                    <a class="dropdown-item" href="<?php echo base_url.'/classes/Login.php?f=logout&csrf_token='.$_settings->csrf_token() ?>"><span class="fas fa-sign-out-alt"></span> Logout</a>
                   </div>
               </div>
           </li>

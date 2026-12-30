@@ -369,7 +369,7 @@ $(document).ready(function(){
     });
 
     $('#btn_bulk_tax').click(function(){
-        nvPrompt("Enter new default tax rate (e.g. Tax on Sales (0%), VAT on Sales (15%)):", "Tax Exempt (0%)", function(rate){
+        nvPrompt("Enter new default tax rate (e.g. Tax on Sales (0%), VAT on Sales (<?= (float)((new \App\Services\TaxService($conn, $_settings))->defaultRate('sale') ?: 12.5) ?>%)):", "Tax Exempt (0%)", function(rate){
             if (rate) {
                 submitBulk('change_tax_rate_bulk', { tax_rate: rate });
             }

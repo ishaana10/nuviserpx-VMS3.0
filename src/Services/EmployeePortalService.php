@@ -197,6 +197,9 @@ class EmployeePortalService
             $throttle->record('employee_activate', $ip, $ip);
             return ['ok' => false, 'msg' => 'This invitation link is invalid or has expired. Ask HR to send a new one.'];
         }
+        if (\App\Support\TenantAccess::closed($this->conn, (int)$inv['tenant_id'])) {
+            return ['ok' => false, 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE];
+        }
         if ($err = self::passwordErrors($password, (string)$inv['email'])) {
             return ['ok' => false, 'msg' => implode(' ', $err)];
         }
@@ -241,7 +244,7 @@ class EmployeePortalService
             // A staff login linked to an employee signs in here too, with the same password as the main app.
             if ($staff = $this->staffLogin($email, $password, $ip)) {
                 $throttle->clear('employee_login', $email, $ip);
-                return $staff;
+                return $this->refuseIfClosed($staff);
             }
             // An unknown username costs the same time as a wrong password.
             $burn = password_verify($password, '$2y$10$4atYI/I54Zf2duldz2eoGeLt85rsTV2yvoQVc7oLbm1JwmpyG6aDK'); // the result is deliberately ignored: this only spends the same time
@@ -252,6 +255,9 @@ class EmployeePortalService
             }
             if (!empty($u['password']) && password_verify($password, $u['password'])) {
                 $throttle->clear('employee_login', $email, $ip);
+                if (\App\Support\TenantAccess::closed($this->conn, (int)$u['tenant_id'])) {
+                    return ['ok' => false, 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE];
+                }
                 $id = (int)$u['id'];
                 $this->conn->query("UPDATE employee_portal_users SET failed_attempts = 0, locked_until = NULL, last_login = NOW() WHERE id = {$id}");
                 $this->log((int)$u['tenant_id'], (int)$u['employee_id'], 'login', 'Signed in', $ip);
@@ -261,6 +267,13 @@ class EmployeePortalService
         }
         $throttle->record('employee_login', $email, $ip);
         return $generic;
+    }
+
+    /** A right password for a company that is no longer active: say so instead of signing in. */
+    private function refuseIfClosed(array $result): array
+    {
+        return \App\Support\TenantAccess::closed($this->conn, (int)$result['session']['tenant_id'])
+            ? ['ok' => false, 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE] : $result;
     }
 
     private function fail_attempt(int $id, int $tenant, int $employee, string $ip): void
@@ -353,6 +366,9 @@ class EmployeePortalService
      */
     public function stillActive(int $portalUserId, int $tenantId, int $employeeId, ?string $pv = null, string $kind = 'portal'): bool
     {
+        if (\App\Support\TenantAccess::closed($this->conn, $tenantId)) {
+            return false;
+        }
         if ($kind === 'staff') {
             $q = $this->conn->prepare("SELECT u.password FROM users u
                 INNER JOIN employee_list e ON e.id = u.employee_id AND e.tenant_id = u.tenant_id AND e.delete_flag = 0 AND e.status = 1 AND (e.termination_date IS NULL OR e.termination_date >= CURDATE())

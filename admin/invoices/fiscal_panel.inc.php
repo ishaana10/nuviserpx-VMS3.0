@@ -12,6 +12,8 @@ $fq = $conn->query("SELECT id FROM credit_notes WHERE tenant_id = " . (int)$fisc
 foreach ($fq ? $fq->fetch_all(MYSQLI_ASSOC) : [] as $fn) {
     $fsets[] = ['credit_note', (int)$fn['id'], $fsvc->documents($fiscalTenant, 'credit_note', (int)$fn['id'])];
 }
+// Set-aside records of cancelled documents that were never signed are not shown.
+$fsets = array_map(static fn ($s) => [$s[0], $s[1], array_values(array_filter($s[2], static fn ($d) => $d['status'] !== 'void'))], $fsets);
 $fsets = array_filter($fsets, static fn ($s) => $s[2]);
 $funsigned = !empty($fiscalStaff) && !$fsvc->documents($fiscalTenant, 'invoice', $fiscalInvoiceId)
     && $fsvc->enabled($fiscalTenant) && $fsvc->outputProblem($fiscalTenant, 'invoice', $fiscalInvoiceId) !== null;
@@ -34,6 +36,13 @@ $fon = $fcan && $fsvc->enabled($fiscalTenant);
             <div class="d-inline-block align-top">
                 <p class="small mb-1 no-print"><span class="badge badge-success">Signed by FRCS</span> <?= htmlspecialchars($fkind) ?>: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b></p>
                 <?= \App\Support\FiscalReceipt::html($fd) ?>
+            </div>
+        <?php elseif ($fd['status'] === 'external'): ?>
+            <div class="mb-2">
+                <?php if (!empty($fiscalStaff)): ?><span class="badge badge-primary">Signed elsewhere</span><?php endif; ?>
+                FRCS fiscal number: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b>
+                <?php if (!empty($fd['sdc_time'])): ?><span class="text-muted small">(<?= htmlspecialchars((string)$fd['sdc_time']) ?>)</span><?php endif; ?>
+                <?php if (!empty($fiscalStaff)): ?><div class="small text-muted no-print">Another system signed this sale. To refund it, use that system: the ERP does not sign a refund for it.</div><?php endif; ?>
             </div>
         <?php else: ?>
             <div class="alert alert-warning text-left no-print">

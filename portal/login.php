@@ -9,6 +9,7 @@ $nvAuth = ['portal' => 'customer', 'heading' => 'Sign in', 'sub' => 'View your i
 require_once(__DIR__ . '/_auth_top.php');
 ?>
         <form id="portal-login-frm" action="" method="post">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <div class="nv-field">
             <label for="portal_email">Email</label>
             <input type="email" class="nv-input" id="portal_email" name="email" autofocus autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="you@company.com" required>

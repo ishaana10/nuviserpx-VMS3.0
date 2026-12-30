@@ -17,6 +17,9 @@ if (!isset($po_no)) {
     $po_no = '';   // numbered automatically when saved
 }
 
+// New lines start at the company's default purchase tax rate; lines already on a document keep their own.
+$default_tax_rate = number_format((new \App\Services\TaxService($conn, $_settings))->defaultRate('purchase'), 2, '.', '');
+
 // Preload active product catalog
 $products_qry = $conn->query("SELECT * FROM `product_list` WHERE tenant_id = '{$tenant_id}' AND delete_flag = 0 AND status = 1 AND is_purchased = 1 ORDER BY name ASC");
 $products_data = [];
@@ -120,7 +123,7 @@ if($wh_q){
 							while($item = $items->fetch_assoc()){ $existing_items[] = $item; }
 						}
 						if(empty($existing_items)){
-							$existing_items[] = ['product_id'=>null,'item_name'=>'','description'=>'','qty'=>1,'unit_price'=>'0.00','tax_rate'=>'15.00','amount'=>'0.00'];
+							$existing_items[] = ['product_id'=>null,'item_name'=>'','description'=>'','qty'=>1,'unit_price'=>'0.00','tax_rate'=>$default_tax_rate,'amount'=>'0.00'];
 						}
 						foreach($existing_items as $item):
 						?>
@@ -217,7 +220,7 @@ if($wh_q){
 				</td>
 				<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="1" required></td>
 				<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="0.00" required></td>
-				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="15.00"></td>
+				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
 				<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="0.00" readonly></td>
 				<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 			</tr>`);

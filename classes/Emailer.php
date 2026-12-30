@@ -431,8 +431,18 @@ class Emailer {
             </tr>";
         }
 
+        $fiscal = '';
+        if (!empty($payment['fiscal_note'])) {
+            $fiscal = "<p><b>" . htmlspecialchars($payment['fiscal_note']['title']) . "</b>";
+            foreach ($payment['fiscal_note']['lines'] as $line) {
+                $fiscal .= "<br>" . htmlspecialchars($line);
+            }
+            $fiscal .= "</p>";
+        }
+
         $body = "
         <h3>Dear " . htmlspecialchars($payment['party_name']) . ",</h3>
+        {$fiscal}
         <p>We have received your payment. Thank you!</p>
         <div style='background: #f0fdf4; border: 1px solid #bbf7d0; padding: 15px; border-radius: 6px; margin-bottom: 20px; text-align: center;'>
             <p style='margin: 0; color: #166534; font-size: 14px;'>AMOUNT RECEIVED</p>

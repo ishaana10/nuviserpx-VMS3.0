@@ -112,7 +112,7 @@ class TaxService
         if (!$stmt) {
             return;
         }
-        foreach ([['Standard rate VAT', '15.0000', 'both', 1], ['Zero rated', '0.0000', 'both', 0], ['Exempt', '0.0000', 'both', 0]] as [$n, $rate, $ap, $def]) {
+        foreach ([['Standard rate VAT', '12.5000', 'both', 1], ['Zero rated', '0.0000', 'both', 0], ['Exempt', '0.0000', 'both', 0]] as [$n, $rate, $ap, $def]) {
             $stmt->bind_param('isssi', $tenantId, $n, $rate, $ap, $def);
             $stmt->execute();
         }

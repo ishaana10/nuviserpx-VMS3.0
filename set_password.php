@@ -17,6 +17,7 @@ require_once(__DIR__ . '/portal/_auth_top.php');
 <?php if ($who): ?>
         <div class="nv-note">Your username for signing in is your email address:<br><strong><?php echo htmlspecialchars((string)$who['username']) ?></strong></div>
         <form id="setpw-frm" action="" method="post">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <input type="hidden" name="token" value="<?php echo htmlspecialchars($token) ?>">
           <div class="nv-field">
             <label for="sp_password">New password</label>

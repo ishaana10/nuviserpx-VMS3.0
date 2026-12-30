@@ -555,7 +555,11 @@ class CreditNoteService
         $this->settings->log_audit("Raised {$kind} note", 'Credit notes', "{$noteNo} against {$doc['doc_no']}: net {$n}, tax {$tx}, total {$tt}. {$reason}");
         $msg = "{$label} {$noteNo} raised for " . number_format($total, 2) . '.';
         if ($kind === self::CREDIT && ($signed = $this->fiscal()->signCreditNote($t, $noteId))) {
-            $msg .= $signed['status'] === 'signed' ? " FRCS refund: {$signed['sdc_invoice_number']}." : ' Not yet signed by FRCS: ' . $signed['error_message'];
+            $msg .= match ($signed['status']) {
+                'signed' => " FRCS refund: {$signed['sdc_invoice_number']}.",
+                'external' => ' ' . $signed['error_message'],
+                default => ' Not yet signed by FRCS: ' . $signed['error_message'],
+            };
         }
         $this->settings->set_flashdata('success', $msg);
         return json_encode(['status' => 'success', 'msg' => $msg, 'id' => $noteId]);

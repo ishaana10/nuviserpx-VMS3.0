@@ -627,6 +627,14 @@ class Master extends DBConnection
         return $this->container->make(\App\Services\FiscalizationService::class)->retry_fiscal_document();
     }
 
+    public function run_fiscal_queue()
+    {
+        if (!\App\Support\Features::vms()) {
+            return json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
+        }
+        return $this->container->make(\App\Services\FiscalizationService::class)->run_fiscal_queue();
+    }
+
     public function issue_fiscal_copy()
     {
         if (!\App\Support\Features::vms()) {
@@ -1001,6 +1009,15 @@ class Master extends DBConnection
     public function save_invoice()
     {
         return $this->container->make(\App\Services\ExtrafieldService::class)->around('invoice', $_POST, fn () => $this->container->make(InvoiceService::class)->saveInvoice($_POST));
+    }
+
+    public function cash_sale()
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            return json_encode(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.']);
+        }
+        return $this->container->make(\App\Services\CashSaleService::class)->sell($_POST);
     }
 
     public function repost_invoices_to_ledger()
@@ -1681,10 +1698,20 @@ $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
  * administrators (the developer tier) bypass permission checks. Public portal
  * actions (customer login/registration) are exempt.
  * ------------------------------------------------------------------------- */
+/* A GET carries no security token, so a link must not be able to run anything. Only these two change nothing and
+ * are fetched with a GET: the SQL backup download (Settings > Backup) and the Redis status panel. */
+if ($action !== 'none' && $_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($action, ['backup_db', 'get_redis_status'], true)) {
+    http_response_code(405);
+    exit((string)json_encode(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.']));
+}
 if ($action !== 'none' && $_SERVER['REQUEST_METHOD'] === 'POST'
     && in_array($action, ['employee_portal_leave_apply', 'employee_portal_leave_cancel', 'employee_portal_leave_preview', 'employee_portal_change_password'], true)) {
     // Signed-in employee actions are public to the staff gate but still need the page's own security token.
     $_settings->require_csrf();
+}
+// Sign-in, registration and password forms need the token too. Answered with 200 so the form shows the message.
+if ($action !== 'none' && in_array($action, \App\Support\Permissions::PUBLIC_ACTIONS, true) && !$_settings->verify_csrf()) {
+    exit((string)json_encode(['status' => 'failed', 'msg' => 'This page has expired. Refresh it and try again.']));
 }
 if ($action !== 'none' && !in_array($action, \App\Support\Permissions::PUBLIC_ACTIONS, true)) {
     $_settings->require_login();
@@ -1758,8 +1785,9 @@ $allowed_actions = [
     'terminate_session', 'approve_payroll_run', 'reject_payroll_run', 'approve_payroll_remittance',
     'reject_payroll_remittance', 'pay_payroll_salaries', 'reverse_payroll_payment', 'remit_payroll_liability',
     'reverse_payroll_remittance', 'cancel_retro_pay', 'apply_retro_pay', 'save_tenant_vms_settings',
-    'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy',
+    'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy', 'run_fiscal_queue',
     'save_platform_invoice', 'record_platform_payment', 'void_platform_invoice',
+    'cash_sale',
 ];
 
 if ($action === 'backup_db') {

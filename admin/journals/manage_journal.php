@@ -108,7 +108,10 @@ while (count($lines) < 2) {
     $lines[] = ['account_id' => 0, 'description' => '', 'tax_rate' => 'No Tax (0%)', 'currency' => '', 'debit' => null, 'credit' => null];
 }
 
-$tax_rates = ['No Tax (0%)', 'VAT on Income (15%)', 'VAT on Expenses (15%)', 'Tax Exempt (0%)'];
+// VAT is offered at the company's default rates. A line saved at another rate keeps its own label (see the line's list).
+$nv_tax = new \App\Services\TaxService($conn, $_settings);
+$tax_rates = ['No Tax (0%)', 'VAT on Income (' . (float)($nv_tax->defaultRate('sale') ?: 12.5) . '%)',
+    'VAT on Expenses (' . (float)($nv_tax->defaultRate('purchase') ?: 12.5) . '%)', 'Tax Exempt (0%)'];
 
 $status_label = match (true) {
     $mode !== 'edit' => 'New',
@@ -305,7 +308,7 @@ function mj_amount(?float $v): string
                             <td data-label="Account"><select name="account_id[]" class="form-control mj-account" data-placeholder="Choose an account"><?= mj_account_options($accounts_by_class, $class_order, (int)$l['account_id']) ?></select></td>
                             <td data-label="Description"><input type="text" name="line_description[]" class="form-control mj-desc" maxlength="500" value="<?= htmlspecialchars($l['description']) ?>"></td>
                             <td data-label="Tax rate"><select name="tax_rate[]" class="custom-select" data-no-select2>
-                                <?php foreach ($tax_rates as $tr): ?><option <?= $l['tax_rate'] === $tr ? 'selected' : '' ?>><?= $tr ?></option><?php endforeach; ?>
+                                <?php foreach (array_unique(array_merge($tax_rates, array_filter([(string)$l['tax_rate']]))) as $tr): ?><option <?= $l['tax_rate'] === $tr ? 'selected' : '' ?>><?= htmlspecialchars($tr) ?></option><?php endforeach; ?>
                             </select></td>
                             <?php if ($has_fx): ?><td data-label="Currency"><select name="currency[]" class="custom-select mj-cur" data-no-select2>
                                 <option value=""><?= htmlspecialchars($base_currency) ?></option>

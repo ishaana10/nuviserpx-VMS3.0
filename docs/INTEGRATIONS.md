@@ -87,6 +87,23 @@ Base path: `/api/v1/`. Authenticate with header `X-API-Key: <key>` or
 | POST | `/invoices.php?id=123&action=pay` | `write_payments` | Record a payment (fires `payment.received` + paid events) |
 | DELETE | `/invoices.php?id=123` | `write_invoices` | Delete (fires `invoice.deleted`) |
 
+#### Sales already signed by another system (FRCS VMS)
+
+A point of sale that signs with FRCS itself must send the fiscal number, or the ERP signs the sale a second time.
+The company first switches on **Accept sales already signed by another system** (Settings, FRCS VMS; off by default).
+
+| Field | Required | Value |
+|-------|----------|-------|
+| `fiscal_invoice_number` | yes, for a signed sale | FRCS fiscal number, e.g. `45KNFVDE-B3M3WRO0-12` |
+| `fiscal_time` | no | Time of signing, e.g. `2026-03-10T10:00:00+12:00` |
+
+* Send them on `POST` (status `unpaid` or omitted, not `draft`), or with `PATCH {"status":"unpaid", ...}` when a draft is released. A draft released without the number is signed by the ERP.
+* The reply to `POST` carries `"fiscal": {"status": "external", "number": "..."}`.
+* `400`: the setting is off, or a value is badly formed. `409`: the number is already used in this company, or the invoice is not a draft being released.
+* Send `external_ref` too, so that a repeated request returns the first invoice.
+* The ERP never signs the sale, and the invoice can no longer be changed or deleted. It does not sign a refund either:
+  cancelling it or raising a credit note in the ERP only adjusts the books. Make the fiscal refund in the system that signed the sale.
+
 ### Webhooks — `api/v1/webhooks.php` (scope `manage_webhooks`)
 
 | Method | Path | Purpose |

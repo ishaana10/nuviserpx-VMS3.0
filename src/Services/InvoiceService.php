@@ -23,7 +23,7 @@ class InvoiceService
         return new FiscalisationService($this->conn, (int)$this->settings->userdata('id'), $name);
     }
 
-    public function saveInvoice(array $post): string
+    public function saveInvoice(array $post, bool $paidNow = false): string
     {
         $id = $post['id'] ?? null;
         $invoice_no = $post['invoice_no'] ?? null;
@@ -206,7 +206,8 @@ class InvoiceService
             $total = FxService::toBase($total, $docRate);
         }
         // Credit limit: an invoice that would take the customer over their limit needs a manager's say-so.
-        if ($status !== 'draft' && $status !== InvoiceStatus::CANCELLED->value && $total > 0) {
+        // A sale paid on the spot (cash sale) adds nothing to what the customer owes.
+        if (!$paidNow && $status !== 'draft' && $status !== InvoiceStatus::CANCELLED->value && $total > 0) {
             $over = (new CreditControlService($this->conn, $this->settings))->check(
                 (int)$party_id, (string)($party['name'] ?? 'The customer'), (float)$total, (int)$id, !empty($post['credit_override'])
             );
@@ -389,6 +390,12 @@ class InvoiceService
                 }
             }
 
+            if (in_array($tax_type ?? null, ['exclusive', 'inclusive', 'none'], true)
+                && ($kept = $this->conn->prepare('UPDATE invoice_list SET tax_type = ? WHERE id = ? AND tenant_id = ?'))) {
+                $kept->bind_param('sii', $tax_type, $invoice_id, $tenant_id);
+                $kept->execute();
+            }
+
             $resp['status'] = 'success';
             $resp['id'] = (int)$invoice_id;
             // Tell the customer on their portal once the invoice is out of draft (one notice per invoice, however often it is edited).
@@ -553,7 +560,11 @@ class InvoiceService
         $msg = ' Invoice cancelled and reversed.' . $warning;
         $this->fiscal()->voidUnsigned($tenantId, 'invoice', $id);
         if ($refund = $this->fiscal()->refundInvoice($tenantId, $id)) {
-            $msg .= $refund['status'] === 'signed' ? " FRCS refund: {$refund['sdc_invoice_number']}." : ' The FRCS refund is not yet signed: ' . $refund['error_message'];
+            $msg .= match ($refund['status']) {
+                'signed' => " FRCS refund: {$refund['sdc_invoice_number']}.",
+                'external' => ' ' . $refund['error_message'],   // signed elsewhere: it must be refunded there
+                default => ' The FRCS refund is not yet signed: ' . $refund['error_message'],
+            };
         }
         $this->settings->set_flashdata('success', $msg);
         return json_encode(['status' => 'success', 'id' => $id, 'msg' => $msg]);
@@ -805,7 +816,12 @@ class InvoiceService
             if ($fiscal->outputProblem($tid, 'invoice', $id) !== null) {
                 return null;
             }
-            $signed = array_values(array_filter($fiscal->documents($tid, 'invoice', $id), fn ($d) => $d['status'] === 'signed'));
+            $signed = $fiscal->signedForInvoice($tid, $id);
+            foreach ($fiscal->documents($tid, 'invoice', $id) as $d) {
+                if ($d['status'] === 'external') {
+                    $inv['notes'] = trim("FRCS fiscal invoice {$d['sdc_invoice_number']} (signed by another system)\n" . (string)($inv['notes'] ?? ''));
+                }
+            }
             $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency, $signed);
             return ['name' => \App\Support\InvoicePdf::filename((string)$inv['invoice_no'], (string)($inv['party_name'] ?? '')), 'data' => $data];
         } catch (\Throwable $e) {

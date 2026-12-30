@@ -305,6 +305,16 @@ $tmpl['font_family']   = \App\Support\InvoiceStyle::family($tmpl['font_family'])
     <!-- Body -->
     <div class="receipt-body">
 
+        <?php $fiscal_note = $payment['type'] === 'receipt' ? \App\Support\PaymentFiscalNote::forPayment($conn, (int)$tenant_id, $id) : null; ?>
+        <?php if ($fiscal_note): ?>
+            <div class="mb-4 p-2 text-center" style="border:2px solid currentColor">
+                <div style="font-weight:700"><?= htmlspecialchars($fiscal_note['title']) ?></div>
+                <?php foreach ($fiscal_note['lines'] as $line): ?>
+                    <div><?= htmlspecialchars($line) ?></div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+
         <!-- Key Information -->
         <div class="info-grid">
             <div>

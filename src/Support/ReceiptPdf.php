@@ -18,7 +18,7 @@ final class ReceiptPdf
     }
 
     /**
-     * @param array<string,mixed> $payment payment_no, payment_date, method, reference, amount
+     * @param array<string,mixed> $payment payment_no, payment_date, method, reference, amount; fiscal_note from PaymentFiscalNote
      * @param array<string,mixed> $invoice invoice_no, total, balance (after this payment), status
      * @param array<string,mixed> $customer name, address, tin
      * @param array<string,mixed> $brand   letterhead fields
@@ -56,6 +56,15 @@ final class ReceiptPdf
         $pdf->Ln(1);
 
         $pdf->SetTextColor($tx[0], $tx[1], $tx[2]);
+        if (!empty($payment['fiscal_note'])) {
+            $pdf->SetFont($f, 'B', 11);
+            $pdf->MultiCell(180, 5.5, $t((string)$payment['fiscal_note']['title']));
+            $pdf->SetFont($f, '', 9.5);
+            foreach ($payment['fiscal_note']['lines'] as $line) {
+                $pdf->MultiCell(180, 5, $t((string)$line));
+            }
+            $pdf->Ln(3);
+        }
         $meta = [
             ['Receipt no.', '#' . (string)($payment['payment_no'] ?? '')],
             ['Date', date('d M Y', strtotime((string)$payment['payment_date']))],

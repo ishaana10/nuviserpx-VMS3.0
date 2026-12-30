@@ -19,6 +19,7 @@ require_once(__DIR__ . '/_auth_top.php');
 <?php if ($invitation): ?>
         <div class="nv-note">Your username for signing in is your email address:<br><strong><?php echo htmlspecialchars((string)$invitation['email']) ?></strong></div>
         <form id="activate-frm" action="" method="post">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <input type="hidden" name="token" value="<?php echo htmlspecialchars($token) ?>">
           <div class="nv-field">
             <label for="act_password">New password</label>
@@ -39,6 +40,7 @@ require_once(__DIR__ . '/_auth_top.php');
         <div class="nv-alert nv-alert-warn" role="alert">This invitation link is invalid, already used or has expired. Ask HR to send a new one, or sign in below if your account is already active.</div>
 <?php endif; ?>
         <form id="emp-login-frm" action="" method="post">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <div class="nv-field">
             <label for="emp_email">Email address or staff username</label>
             <input type="text" inputmode="email" class="nv-input" id="emp_email" name="email" autofocus autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="you@company.com or your staff username" required>

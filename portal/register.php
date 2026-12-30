@@ -21,6 +21,7 @@ require_once(__DIR__ . '/_auth_top.php');
         <div class="nv-center"><a href="login.php" class="nv-link"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Back to sign in</a></div>
 <?php else: ?>
         <form id="portal-reg-frm" action="" method="post">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
           <input type="hidden" name="token" value="<?php echo htmlspecialchars($token) ?>">
           <div class="nv-field">
             <label for="reg_email">Email address</label>

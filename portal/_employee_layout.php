@@ -13,7 +13,8 @@ use App\Services\PortalLeaveService;
 // Payslips and personal details must not be kept by the browser or shown again from the back button after sign-out.
 header('Cache-Control: no-store, no-cache, must-revalidate, private');
 header('Pragma: no-cache');
-if (isset($_GET['action']) && $_GET['action'] === 'logout') {
+if (isset($_GET['action']) && $_GET['action'] === 'logout'
+    && hash_equals($_settings->csrf_token(), is_string($_GET['csrf_token'] ?? null) ? $_GET['csrf_token'] : '')) {
     unset($_SESSION['employee_portal']);
     header('Location: ' . base_url . 'portal/employee_login.php');
     exit;
@@ -84,7 +85,7 @@ function emp_header(string $title, string $active): void
 <?php foreach ($menu as [$key, $file, $icon, $label]): if ($key === 'leave' && !$leaveOn) continue; ?>
   <a href="<?php echo $h($file) ?>" class="<?php echo $key === $active ? 'active' : '' ?>"><i class="fa <?php echo $h($icon) ?>"></i> <?php echo $h($label) ?></a>
 <?php endforeach; ?>
-  <a href="?action=logout" class="pp-signout"><i class="fa fa-sign-out-alt"></i> Sign out</a>
+  <a href="?action=logout&csrf_token=<?= $_settings->csrf_token() ?>" class="pp-signout"><i class="fa fa-sign-out-alt"></i> Sign out</a>
 </nav>
 <div class="pp-backdrop" id="ppBackdrop"></div>
 <main class="pp-main">

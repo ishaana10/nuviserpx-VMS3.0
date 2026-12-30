@@ -3,6 +3,7 @@ require_once(__DIR__ . '/../../config.php');
 
 $tenant_id = $_settings->active_tenant_id();
 $default_tax_rate = number_format((new \App\Services\TaxService($conn, $_settings))->defaultRate('sale'), 2, '.', '');
+$default_tax_pct = (float)$default_tax_rate . '%'; // for the labels; the script below follows the rates on the lines
 // Fiscal signing: empty unless the company has it switched on.
 $fiscal = new \App\Services\FiscalisationService($conn);
 $fiscal_on = $fiscal->enabled((int)$_settings->active_tenant_id());
@@ -28,6 +29,9 @@ if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
 
 // New invoices and drafts can be saved as a draft or posted; an invoice that is already posted is only ever saved as is.
 $nv_is_posted_edit = isset($id) && (($status ?? '') !== 'draft');
+// Cash sale: post and take full payment in one step (new invoices and drafts).
+$nv_cash_sale = !$nv_is_posted_edit && $_settings->can_access('invoices_create') && $_settings->can_access('payments_create')
+    && (!isset($id) || $_settings->can_access('invoices_edit'));
 
 // Clone: start a new invoice from an existing one (same customer, lines, notes and terms; new number, dates and no payments).
 $clone_of = null;
@@ -126,6 +130,10 @@ while($ac = $accounts_qry->fetch_assoc()){
     vertical-align: middle;
 }
 
+/* The FRCS label under the tax rate needs room for its text. */
+.items-table .fiscal-label { width: 100%; }
+@media (min-width: 768px) { .items-table .fiscal-label { min-width: 11rem; } }
+
 /* Phones: each invoice line is a stacked card, so nothing scrolls sideways. */
 @media (max-width: 767px) {
     #items-table thead { display: none; }
@@ -213,11 +221,16 @@ while($ac = $accounts_qry->fetch_assoc()){
                         $parties = $conn->query("SELECT * FROM `party_list` WHERE tenant_id = '{$tenant_id}' AND delete_flag = 0 ORDER BY name ASC");
                         while($p = $parties->fetch_assoc()):
                         ?>
-                        <option value="<?php echo $p['id'] ?>" data-limit="<?php echo isset($p['credit_limit']) ? htmlspecialchars((string)$p['credit_limit']) : '' ?>" data-terms="<?php echo isset($p['payment_terms_days']) ? (int)$p['payment_terms_days'] : '' ?>" <?php echo isset($party_id) && $party_id == $p['id'] ? 'selected' : '' ?>>
+                        <option value="<?php echo $p['id'] ?>"<?php echo strcasecmp(trim($p['name']), \App\Services\CashSaleService::WALK_IN) === 0 ? ' data-walkin="1"' : '' ?> data-limit="<?php echo isset($p['credit_limit']) ? htmlspecialchars((string)$p['credit_limit']) : '' ?>" data-terms="<?php echo isset($p['payment_terms_days']) ? (int)$p['payment_terms_days'] : '' ?>" <?php echo isset($party_id) && $party_id == $p['id'] ? 'selected' : '' ?>>
                             <?php echo htmlspecialchars($p['name']) . ($p['party_code'] ? ' ('.$p['party_code'].')' : '') ?>
                         </option>
                         <?php endwhile; ?>
                     </select>
+                    <?php if ($nv_cash_sale): ?>
+                    <button type="button" class="btn btn-xs btn-link p-0 text-success font-weight-bold" id="btn_walk_in">
+                        <i class="fas fa-walking mr-1"></i> Walk-in customer
+                    </button>
+                    <?php endif; ?>
                     <small class="text-muted d-block" id="credit_hint"></small>
                     <?php if ($_settings->can_access('settings_manage')): ?>
                     <label class="text-sm mt-1 mb-0 d-none" id="credit_override_box"><input type="checkbox" name="credit_override" value="1"> Allow over credit limit</label>
@@ -267,10 +280,25 @@ while($ac = $accounts_qry->fetch_assoc()){
 
                 <div class="col-md-3 form-group mb-md-0">
                     <label for="tax_type" class="form-label-custom">Amounts Are</label>
+                    <?php
+                    // How this invoice (or the one copied) was entered. Older ones are worked out from their totals.
+                    $tax_mode = (string)($tax_type ?? '');
+                    $from_id = (int)($id ?? $clone_of ?? 0);
+                    if ($tax_mode === '' && $from_id > 0) {
+                        $m = $conn->query('SELECT i.total, i.tax_amount, i.discount, SUM(t.qty * t.unit_price * (1 - t.discount_pct / 100)) entered, MAX(t.tax_rate) rate
+                            FROM invoice_list i JOIN invoice_items t ON t.invoice_id = i.id WHERE i.id = ' . $from_id . ' AND i.tenant_id = ' . (int)$_settings->active_tenant_id() . ' GROUP BY i.id');
+                        $m = $m ? $m->fetch_assoc() : null;
+                        if ($m && (float)$m['tax_amount'] == 0.0) {
+                            $tax_mode = (float)$m['rate'] > 0 ? 'none' : 'exclusive';
+                        } elseif ($m && abs((float)$m['entered'] - (float)$m['discount'] - (float)$m['total']) < 0.05) {
+                            $tax_mode = 'inclusive';
+                        }
+                    }
+                    ?>
                     <select name="tax_type" id="tax_type" class="form-control form-control-modern">
-                        <option value="exclusive" selected>Tax exclusive (15% VAT added)</option>
-                        <option value="inclusive">Tax inclusive (VAT included)</option>
-                        <option value="none">No tax (0% Exempt)</option>
+                        <option value="exclusive">Tax exclusive (<?= $default_tax_pct ?> VAT added)</option>
+                        <option value="inclusive"<?= $tax_mode === 'inclusive' ? ' selected' : '' ?>>Tax inclusive (VAT included)</option>
+                        <option value="none"<?= $tax_mode === 'none' ? ' selected' : '' ?>>No tax (0% Exempt)</option>
                     </select>
                 </div>
             </div>
@@ -400,7 +428,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <input type="number" step="any" name="subtotal" id="subtotal" class="form-control form-control-sm text-right bg-transparent border-0 font-weight-bold" style="width: 150px;" value="<?php echo isset($subtotal) ? $subtotal : '0.00'; ?>" readonly>
                         </div>
                         <div class="d-flex justify-content-between mb-2">
-                            <span class="font-weight-bold text-muted">Total Tax (VAT 15%):</span>
+                            <span class="font-weight-bold text-muted" id="tax_total_label">Total Tax (VAT <?= $default_tax_pct ?>):</span>
                             <input type="number" step="any" name="tax_amount" id="tax_amount" class="form-control form-control-sm text-right bg-transparent border-0 font-weight-bold" style="width: 150px;" value="<?php echo isset($tax_amount) ? $tax_amount : '0.00'; ?>" readonly>
                         </div>
                         <div class="d-flex justify-content-between mb-2 align-items-center">
@@ -435,11 +463,60 @@ while($ac = $accounts_qry->fetch_assoc()){
                 <button type="button" class="btn btn-primary bg-gradient-primary font-weight-bold px-4 shadow-sm" id="btn_post_invoice">
                     <i class="fas fa-paper-plane mr-1"></i> Post Invoice
                 </button>
+                <?php if($nv_cash_sale): ?>
+                <button type="button" class="btn btn-success font-weight-bold px-4 ml-2 shadow-sm" id="btn_cash_sale">
+                    <i class="fas fa-cash-register mr-1"></i> Cash sale
+                </button>
+                <?php endif; ?>
                 <?php endif; ?>
             </div>
         </form>
     </div>
 </div>
+
+<?php if ($nv_cash_sale): ?>
+<div class="modal fade" id="modal_cash_sale" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-navy text-white py-2">
+                <h5 class="modal-title font-weight-bold"><i class="fas fa-cash-register mr-1"></i> Cash sale</h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <p class="h4 font-weight-bold text-center">Total<?php echo $_settings->currency_tag() ?>: <span id="cash_total"></span></p>
+                <div class="form-group mb-2">
+                    <label class="form-label-custom" for="cash_method">Paid by</label>
+                    <select id="cash_method" class="form-control form-control-modern">
+                        <option value="cash">Cash</option>
+                        <option value="card">Credit / Debit Card</option>
+                        <option value="bank_transfer">Bank Transfer / Direct Deposit</option>
+                        <option value="cheque">Cheque</option>
+                        <option value="mobile_money">Mobile Money</option>
+                    </select>
+                </div>
+                <div class="form-group mb-2">
+                    <label class="form-label-custom" for="cash_account_id">Into bank / cash account</label>
+                    <select id="cash_account_id" class="form-control form-control-modern">
+                        <option value="">Default Cash Account</option>
+                        <?php foreach ($accounts as $ac): if ($ac['type'] !== 'Bank') continue; ?>
+                        <option value="<?php echo (int)$ac['id'] ?>"><?php echo htmlspecialchars($ac['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="form-group mb-2">
+                    <label class="form-label-custom" for="cash_reference">Reference (optional)</label>
+                    <input type="text" id="cash_reference" maxlength="100" class="form-control form-control-modern">
+                </div>
+                <small class="text-muted">This posts the invoice and records it as paid in full.</small>
+            </div>
+            <div class="modal-footer bg-light py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm btn-success font-weight-bold" id="btn_cash_confirm">Take payment &amp; print</button>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 
 <!-- MODAL 1: QUICK ADD CUSTOMER -->
 <div class="modal fade" id="modal_quick_customer" tabindex="-1" role="dialog" aria-hidden="true">
@@ -670,6 +747,19 @@ while($ac = $accounts_qry->fetch_assoc()){
         $('#subtotal').val(subtotal.toFixed(2));
         $('#tax_amount').val(total_tax.toFixed(2));
         $('#total').val(grand_total.toFixed(2));
+        update_tax_labels();
+    }
+
+    // Name the rate in the tax labels only when every line has the same one.
+    function update_tax_labels(){
+        var rates = [];
+        $('#items-table tbody tr.item-row .tax_rate').each(function(){
+            var r = parseFloat($(this).val()) || 0;
+            if($.inArray(r, rates) === -1) rates.push(r);
+        });
+        var one = rates.length === 1 ? rates[0] + '%' : '';
+        $('#tax_type option[value="exclusive"]').text(one ? 'Tax exclusive (' + one + ' VAT added)' : 'Tax exclusive (tax added)');
+        $('#tax_total_label').text(one && $('#tax_type').val() !== 'none' ? 'Total Tax (VAT ' + one + '):' : 'Total Tax:');
     }
 
     $(document).ready(function(){
@@ -835,6 +925,7 @@ while($ac = $accounts_qry->fetch_assoc()){
             $row.find('.product-select').empty().append(first_select_options).val('');
             $('#items-table tbody').append($row);
             init_item_select();
+            calculate_invoice_totals();
         });
 
         // Remove Row
@@ -881,7 +972,10 @@ while($ac = $accounts_qry->fetch_assoc()){
                     if(resp.status == 'success'){
                         alert_toast("Customer added successfully.", 'success');
                         $('#modal_quick_customer').modal('hide');
-                        setTimeout(function(){ location.reload(); }, 1000);
+                        // Select the new customer where we are: reloading would lose the invoice being typed.
+                        var name = $.trim(resp.name) + (resp.party_code ? ' (' + resp.party_code + ')' : '');
+                        $('#party_id').append(new Option(name, resp.id, true, true)).trigger('change');
+                        $('#form_quick_customer')[0].reset();
                     } else {
                         alert_toast(resp.msg || "Failed to save customer.", 'error');
                     }
@@ -958,9 +1052,77 @@ while($ac = $accounts_qry->fetch_assoc()){
             });
         });
 
+        <?php if ($nv_cash_sale): ?>
+        // Cash sale. One token per page load: sending it twice cannot make two invoices.
+        var cashToken = <?php echo json_encode(bin2hex(random_bytes(16))) ?>, cashBusy = false;
+        $('#btn_walk_in').on('click', function(){
+            var opt = $('#party_id option[data-walkin], #party_id option[value="walkin"]').first();
+            if(!opt.length){
+                // Created for the company when the first cash sale is made.
+                opt = $(new Option(<?php echo json_encode(\App\Services\CashSaleService::WALK_IN) ?>, 'walkin'));
+                $('#party_id').append(opt);
+            }
+            $('#party_id').val(opt.val()).trigger('change');
+        });
+        $('#btn_cash_sale').on('click', function(){
+            var form = $('#invoice-form')[0];
+            if(!$('#party_id').val()){ alert_toast("Choose a customer, or press Walk-in.", 'warning'); return; }
+            if($('#items-table tbody tr.item-row').filter(function(){ return !$.trim($(this).find('.item-name').val()); }).length){
+                alert_toast("Choose an item, or type a name, on every line.", 'warning'); return;
+            }
+            if(!form.reportValidity()) return;
+            $('#cash_total').text($('#total').val());
+            $('#modal_cash_sale').modal('show');
+        });
+        $('#btn_cash_confirm').on('click', function(){
+            if(cashBusy) return;
+            cashBusy = true;
+            $('#btn_cash_confirm, #btn_cash_sale, #btn_post_invoice, #btn_save_draft').prop('disabled', true);
+            $('#modal_cash_sale').modal('hide');
+            var data = new FormData($('#invoice-form')[0]);
+            data.set('cash_token', cashToken);
+            data.set('cash_method', $('#cash_method').val());
+            data.set('cash_account_id', $('#cash_account_id').val());
+            data.set('cash_reference', $('#cash_reference').val());
+            var again = function(){
+                cashBusy = false;
+                $('#btn_cash_confirm, #btn_cash_sale, #btn_post_invoice, #btn_save_draft').prop('disabled', false);
+                end_loader();
+            };
+            start_loader();
+            $.ajax({
+                url: _base_url_ + "classes/Master.php?f=cash_sale",
+                data: data, cache: false, contentType: false, processData: false, method: 'POST', dataType: 'json',
+                error: function(){
+                    // The same token goes again, so pressing Cash sale once more shows what happened.
+                    again();
+                    alert_toast("No answer from the server. Press Cash sale again on this page to check; it will not be entered twice.", 'error');
+                },
+                success: function(resp){
+                    var view = './?page=invoices/view&id=' + (resp && resp.invoice_id);
+                    if(resp && resp.status == 'success' && resp.printable){
+                        location.href = resp.print_url;
+                    } else if(resp && (resp.status == 'success' || resp.status == 'partial')){
+                        // Posted: the form stays locked and the message stays until it has been read.
+                        end_loader();
+                        window.alert(resp.msg);
+                        location.href = view;
+                    } else {
+                        again();
+                        alert_toast((resp && resp.msg) || "The sale could not be saved.", 'error');
+                    }
+                }
+            });
+        });
+        <?php endif; ?>
+
         // Submit Invoice Form
         $('#invoice-form').submit(function(e){
             e.preventDefault();
+            if($('#party_id').val() === 'walkin'){
+                alert_toast("A walk-in sale is paid at once: use Cash sale.", 'warning');
+                return;
+            }
             if(!$('#inv_status').val() && $('#btn_post_invoice').length){
                 return; // new invoices and drafts are saved with one of the two buttons
             }

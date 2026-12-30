@@ -77,11 +77,11 @@ $status_class = [
           <img src="<?php echo htmlspecialchars(\App\Support\PortalBranding::logoUrl($conn, $portal_tenant_id)) ?>" alt="Logo" class="mr-3 rounded" style="max-height: 75px; width: auto; object-fit: contain;">
         <?php endif; ?>
         <div>
-          <h3 class="font-weight-bold text-navy mb-1"><?php echo htmlspecialchars($sys['name'] ?? 'Nuvis ERPX') ?></h3>
-          <p class="mb-0 text-muted small"><?php echo htmlspecialchars($sys['address'] ?? '') ?></p>
-          <p class="mb-0 text-muted small">
-            <b>Email:</b> <?php echo htmlspecialchars($sys['email'] ?? '') ?> | <b>Phone:</b> <?php echo htmlspecialchars($sys['contact'] ?? '') ?>
-          </p>
+          <?php $lh = \App\Support\TenantDocFormat::letterhead($conn, $portal_tenant_id); // the company's own letterhead, as on the PDF ?>
+          <h3 class="font-weight-bold text-navy mb-1"><?php echo htmlspecialchars($lh['name']) ?></h3>
+          <p class="mb-0 text-muted small"><?php echo nl2br(htmlspecialchars($lh['address'])) ?></p>
+          <p class="mb-0 text-muted small"><?php echo htmlspecialchars(implode(' | ', array_filter([$lh['email'], $lh['phone'], preg_replace('#^https?://#i', '', $lh['website'])]))) ?></p>
+          <p class="mb-0 text-muted small"><?php echo htmlspecialchars(implode('   ', array_filter([$lh['tin'] !== '' ? 'TIN ' . $lh['tin'] : '', $lh['vat_no'] !== '' ? 'VAT reg. ' . $lh['vat_no'] : '']))) ?></p>
         </div>
       </div>
       <div class="col-5 text-right">

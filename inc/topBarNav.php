@@ -45,9 +45,9 @@
               <span class="mx-2"><img src="<?= validate_image($_settings->userdata('avatar')) ?>" alt="User Avatar" class=" bg-gradient-light" id="student-img-avatar"></span>
               <span class="mx-2">Howdy, <?= !empty($_settings->userdata('username')) ? $_settings->userdata('username') : $_settings->userdata('email') ?></span>
             <?php if($_settings->userdata('login_type') == 1): ?>
-              <span class="mx-1"><a href="<?= base_url.'classes/Login.php?f=logout' ?>"><i class="fa fa-power-off text-dark"></i></a></span>
+              <span class="mx-1"><a href="<?= base_url.'classes/Login.php?f=logout&csrf_token='.$_settings->csrf_token() ?>"><i class="fa fa-power-off text-dark"></i></a></span>
             <?php else: ?>
-              <span class="mx-1"><a href="<?= base_url.'classes/Login.php?f=client_logout' ?>"><i class="fa fa-power-off text-dark"></i></a></span>
+              <span class="mx-1"><a href="<?= base_url.'classes/Login.php?f=client_logout&csrf_token='.$_settings->csrf_token() ?>"><i class="fa fa-power-off text-dark"></i></a></span>
             <?php endif; ?>
             <?php else: ?>
               <a href="./register.php" class="mx-2 text-light">Register</a>

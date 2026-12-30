@@ -16,6 +16,7 @@ $r = vms_invoice($inv, [['a', 1, 100, 15]], ['status' => 'draft']); $draft = (in
 check('a draft cannot be printed as a tax invoice', $inv->pdf($draft) === null);
 $c->query("UPDATE invoice_list SET status = 'paid' WHERE id = $draft");
 check('an issued invoice with no record is held', $f->outputProblem(1, 'invoice', $draft) !== null);
+$c->query('UPDATE invoice_list SET date_updated = NOW() - INTERVAL 5 MINUTE');
 $f->retryPending(1);
 check('the retry job signs it', $status($draft) === 'signed' && $f->outputProblem(1, 'invoice', $draft) === null);
 
@@ -25,6 +26,7 @@ $old = (int)vms_invoice($inv, [['old', 1, 100, 15]])['id'];
 sleep(1);
 (new S($c))->save(1, ['enabled' => '1']);
 vms_invoice($inv, [['old', 1, 100, 15]], ['id' => $old, 'notes' => 'typo']);
+$c->query('UPDATE invoice_list SET date_updated = NOW() - INTERVAL 5 MINUTE');
 $f->retryPending(1);
 check('editing a pre go-live invoice does not sign it', $status($old) === 'none' && $f->outputProblem(1, 'invoice', $old) === null);
 check('a settings save keeps the tax labels', $f->taxRates(1) !== []);

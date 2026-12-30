@@ -2,7 +2,8 @@
 require_once('../config.php');
 require_once(__DIR__ . '/_bell.php');
 
-if (isset($_GET['action']) && $_GET['action'] == 'logout') {
+if (isset($_GET['action']) && $_GET['action'] == 'logout'
+    && hash_equals($_settings->csrf_token(), is_string($_GET['csrf_token'] ?? null) ? $_GET['csrf_token'] : '')) {
     \App\Support\CustomerPortal::clearSession();
     session_regenerate_id(true);
     redirect('portal/login.php');
@@ -100,7 +101,7 @@ $view_order_id   = $_GET['order_id'] ?? null;
               <i class="fas fa-user-circle mr-1"></i> <?php echo htmlspecialchars($customer_name ?: 'Customer Account') ?>
             </a>
             <ul aria-labelledby="dropdownSubMenu1" class="dropdown-menu dropdown-menu-right border-0 shadow">
-              <li><a href="index.php?action=logout" class="dropdown-item text-danger"><i class="fas fa-sign-out-alt mr-2"></i> Log Out</a></li>
+              <li><a href="index.php?action=logout&csrf_token=<?php echo $_settings->csrf_token() ?>" class="dropdown-item text-danger"><i class="fas fa-sign-out-alt mr-2"></i> Log Out</a></li>
             </ul>
           </li>
         </ul>
@@ -156,7 +157,7 @@ $view_order_id   = $_GET['order_id'] ?? null;
       <?php
           else:
           $items = $conn->query("SELECT * FROM `invoice_items` WHERE invoice_id = '{$inv['id']}' ORDER BY id ASC");
-          $payments = $conn->query("SELECT pa.amount as allocated_amount, p.payment_no, p.payment_date, p.method FROM `payment_allocations` pa INNER JOIN `payment_list` p ON p.id = pa.payment_id WHERE pa.invoice_id = '{$inv['id']}' ORDER BY p.payment_date DESC");
+          $payments = $conn->query("SELECT p.id, pa.amount as allocated_amount, p.payment_no, p.payment_date, p.method FROM `payment_allocations` pa INNER JOIN `payment_list` p ON p.id = pa.payment_id WHERE pa.invoice_id = '{$inv['id']}' ORDER BY p.payment_date DESC");
 
           // Log invoice view action
           $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
@@ -195,11 +196,11 @@ $view_order_id   = $_GET['order_id'] ?? null;
                   <img src="<?php echo htmlspecialchars($portal_logo) ?>" alt="Logo" class="mr-3 rounded" style="max-height: 70px; width: auto; object-fit: contain;">
                 <?php endif; ?>
                 <div>
-                  <h3 class="font-weight-bold text-navy mb-1"><?php echo htmlspecialchars($sys['name'] ?? 'Nuvis ERPX') ?></h3>
-                  <p class="mb-0 text-muted small"><?php echo htmlspecialchars($sys['address'] ?? '') ?></p>
-                  <p class="mb-0 text-muted small">
-                    <b>Email:</b> <?php echo htmlspecialchars($sys['email'] ?? '') ?> | <b>Phone:</b> <?php echo htmlspecialchars($sys['contact'] ?? '') ?>
-                  </p>
+                  <?php $lh = \App\Support\TenantDocFormat::letterhead($conn, $portal_tenant_id); // the company's own letterhead, as on the PDF ?>
+                  <h3 class="font-weight-bold text-navy mb-1"><?php echo htmlspecialchars($lh['name']) ?></h3>
+                  <p class="mb-0 text-muted small"><?php echo nl2br(htmlspecialchars($lh['address'])) ?></p>
+                  <p class="mb-0 text-muted small"><?php echo htmlspecialchars(implode(' | ', array_filter([$lh['email'], $lh['phone'], preg_replace('#^https?://#i', '', $lh['website'])]))) ?></p>
+                  <p class="mb-0 text-muted small"><?php echo htmlspecialchars(implode('   ', array_filter([$lh['tin'] !== '' ? 'TIN ' . $lh['tin'] : '', $lh['vat_no'] !== '' ? 'VAT reg. ' . $lh['vat_no'] : '']))) ?></p>
                 </div>
               </div>
               <div class="col-sm-5 text-right">
@@ -293,7 +294,10 @@ $view_order_id   = $_GET['order_id'] ?? null;
                     <tbody>
                       <?php while($pay = $payments->fetch_assoc()): ?>
                       <tr>
-                        <td><b><?php echo htmlspecialchars($pay['payment_no']) ?></b></td>
+                        <td><b><?php echo htmlspecialchars($pay['payment_no']) ?></b>
+                          <?php if ($fn = \App\Support\PaymentFiscalNote::forPayment($conn, (int)$portalCtx['tenant_id'], (int)$pay['id'])): ?>
+                          <div class="text-muted"><?php echo htmlspecialchars(implode(' · ', array_merge([$fn['title']], $fn['lines']))) ?></div>
+                          <?php endif; ?></td>
                         <td><?php echo date('d M Y', strtotime($pay['payment_date'])) ?></td>
                         <td><?php echo ucfirst($pay['method']) ?></td>
                         <td class="text-right font-weight-bold text-success"><?php echo $fmt($pay['allocated_amount']) ?></td>
@@ -489,7 +493,10 @@ $view_order_id   = $_GET['order_id'] ?? null;
                   ?>
                   <tr>
                     <td><?php echo date("Y-m-d", strtotime($p_row['payment_date'])) ?></td>
-                    <td class="font-weight-bold"><?php echo htmlspecialchars($p_row['payment_no'] ?? $p_row['reference'] ?? 'N/A') ?></td>
+                    <td class="font-weight-bold"><?php echo htmlspecialchars($p_row['payment_no'] ?? $p_row['reference'] ?? 'N/A') ?>
+                      <?php if ($fn = \App\Support\PaymentFiscalNote::forPayment($conn, (int)$portalCtx['tenant_id'], (int)$p_row['id'])): ?>
+                      <div class="small text-muted font-weight-normal"><?php echo htmlspecialchars(implode(' · ', array_merge([$fn['title']], $fn['lines']))) ?></div>
+                      <?php endif; ?></td>
                     <td><span class="badge badge-light border"><?php echo ucfirst(htmlspecialchars($p_row['method'] ?? 'cash')) ?></span></td>
                     <td class="text-success font-weight-bold"><?php echo $fmt($p_row['amount']) ?></td>
                     <td><a class="btn btn-sm btn-outline-secondary" href="receipt_pdf.php?id=<?php echo (int)$p_row['id'] ?>&amp;download=1"><i class="fas fa-file-pdf"></i> PDF</a></td>

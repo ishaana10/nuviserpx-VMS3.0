@@ -39,6 +39,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$_settings->verify_csrf()) {
 
 $svc = new UiPrefsService($conn, (int)$_settings->userdata('id'));
 
+if (in_array(strtolower($_GET['f'] ?? ''), ['save', 'reset'], true) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    prefs_out(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.'], 405);
+}
+
 switch (strtolower($_GET['f'] ?? '')) {
     case 'get':
         prefs_out(['status' => 'success', 'prefs' => $svc->load()]);

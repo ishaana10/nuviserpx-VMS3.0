@@ -460,6 +460,8 @@ final class Permissions
         'void_tax_return'       => ['tax_file'],
         // Invoices
         'save_invoice'          => ['invoices', 'save'],
+        // Also needs payments_create (and invoices_edit for a draft): checked in CashSaleService.
+        'cash_sale'             => ['invoices', 'create'],
         'delete_invoice'        => ['invoices', 'delete'],
         'cancel_invoice'        => ['invoices', 'delete'],
         'email_invoice'         => ['invoices', 'view'],
@@ -619,6 +621,7 @@ final class Permissions
         'test_vms_connection'      => ['settings_manage'],
         'retry_fiscal_document'    => ['invoices', 'edit'],
         'issue_fiscal_copy'        => ['invoices', 'edit'],
+        'run_fiscal_queue'         => ['invoices', 'edit'],
         // API keys / webhooks / workflows
         'save_api_key'          => ['api_keys_manage'],
         'delete_api_key'        => ['api_keys_manage'],

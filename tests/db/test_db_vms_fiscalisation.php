@@ -102,7 +102,7 @@ check('retry finds it by lookup and does not sign twice', $x['status'] === 'sign
 $f->mode = 'down';
 $r = vms_invoice($inv, [['D', 1, 10, 15]]); $i = (int)$r['id'];
 check('an unreachable FRCS records failed, not pending', vms_docs($c, 'invoice', $i)[0]['status'] === 'failed');
-$f->mode = 'ok'; $res = $fs->retryPending(1);
+$f->mode = 'ok'; $fs->makeDue(1); $res = $fs->retryPending(1);
 check('retryPending signs it', $res['signed'] >= 1 && vms_docs($c, 'invoice', $i)[0]['status'] === 'signed');
 
 // 5xx where FRCS has nothing: the same request goes again with the same RequestId.

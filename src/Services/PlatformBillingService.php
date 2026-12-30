@@ -273,6 +273,7 @@ class PlatformBillingService
         $cust = $this->conn->query("SELECT name, address, tin FROM party_list WHERE tenant_id = {$owner} AND id = " . (int)$inv['party_id'])->fetch_assoc() ?: ['name' => ''];
         $balance = (float)$inv['total'] - (float)$inv['paid_amount'] - (float)$inv['credited_amount'];
         $status = $inv['status'] === 'partially_paid' ? 'partial' : (string)$inv['status'];
+        $pay['fiscal_note'] = \App\Support\PaymentFiscalNote::forPayment($this->conn, $owner, $paymentId);
         $data = \App\Support\ReceiptPdf::render($pay, ['invoice_no' => $inv['invoice_no'], 'total' => $inv['total'], 'balance' => $balance, 'status' => $status],
             $cust, $this->brandFor($owner), (string)$this->settings->base_currency($owner));
         return ['name' => \App\Support\ReceiptPdf::filename((string)$pay['payment_no']), 'data' => $data];

@@ -88,6 +88,9 @@ $tmpl['font_family'] = \App\Support\InvoiceStyle::family($tmpl['font_family']) ?
 // Not printable or sendable while FRCS has not signed it.
 $fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationService($conn))->outputProblem((int)$tenant_id, 'invoice', $id) : null;
 
+// Signed by another system: cancelling here does not refund it with FRCS.
+$fiscalElsewhere = \App\Support\Features::vms() ? ((new \App\Services\FiscalisationService($conn))->externalNumbers((int)$tenant_id, [$id])[$id] ?? '') : '';
+
 $status_class = [
     'draft'          => 'warning',
     'unpaid'         => 'danger',
@@ -381,7 +384,7 @@ $status_class = [
         <script>
         $(document).ready(function(){
             $('#btn_cancel_invoice').click(function(){
-                nvConfirm("Cancel this invoice? It is reversed in the ledger, its stock is returned and nothing stays owing. The invoice stays on record as cancelled.", function(){
+                nvConfirm("Cancel this invoice? It is reversed in the ledger, its stock is returned and nothing stays owing. The invoice stays on record as cancelled."<?php if ($fiscalElsewhere !== ''): ?> + " Another system signed this sale: you must also refund " + <?= json_encode($fiscalElsewhere, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?> + " in that system."<?php endif; ?>, function(){
                     start_loader();
                     $.ajax({ url: _base_url_ + "classes/Master.php?f=cancel_invoice", method: "POST", data: {id: <?= (int)$invoice['id'] ?>}, dataType: "json",
                         error: function(){ alert_toast("An error occurred.", "error"); end_loader(); },

@@ -35,6 +35,7 @@
           <h1>Sign in</h1>
           <p class="nv-sub">Use your ERPX username or email.</p>
           <form id="login-frm" action="" method="post">
+            <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
             <div class="nv-field">
               <label for="login_username">Username or email</label>
               <input type="text" class="nv-input" id="login_username" name="username" autofocus autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. jsmith" required>
@@ -58,6 +59,7 @@
           <h2 class="nv-h">Reset your password</h2>
           <p class="nv-sub">Enter your username or registered email. We'll send a 6-digit code to your email.</p>
           <form id="forgot-frm" action="" method="post">
+            <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
             <div class="nv-field">
               <label for="forgot_email">Username or email</label>
               <input type="text" class="nv-input" id="forgot_email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. jsmith@company.com" required>
@@ -72,6 +74,7 @@
           <h2 class="nv-h">Enter your code</h2>
           <p class="nv-sub">Check your inbox for the 6-digit code, then choose a new password.</p>
           <form id="otp-frm" action="" method="post">
+            <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
             <input type="hidden" name="email" id="otp_email" value="">
             <div class="nv-field">
               <label for="otp_code">6-digit code</label>
@@ -117,7 +120,9 @@
       $('#login-view').slideDown();
     });
 
-    $('#login-frm').submit(function(e){
+    // dist/js/script.js also binds #login-frm. One page must post once: a second post arrives with the session the
+    // first one replaced, is refused for its token and overwrites the signed-in cookie.
+    $('#login-frm').off('submit').on('submit', function(e){
       e.preventDefault();
       start_loader();
       $.ajax({
@@ -140,7 +145,7 @@
             alert_toast("Incorrect username or password.",'error');
             end_loader();
           }else{
-            alert_toast("An error occurred",'error');
+            alert_toast(resp.msg || "An error occurred",'error');
             end_loader();
           }
         }

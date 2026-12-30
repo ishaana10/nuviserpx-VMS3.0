@@ -94,6 +94,22 @@ function isMobileDevice(){
     return false;
 }
 
+// A company made inactive or deleted loses its open sessions on the very next request.
+(function () use ($conn) {
+	if (php_sapi_name() === 'cli' || empty($_SESSION)) return;
+	$msg = \App\Support\TenantAccess::endClosedSessions($conn);
+	if ($msg === null) return;
+	http_response_code(403);
+	while (ob_get_level() > 0) { ob_end_clean(); }
+	$script = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? ''));
+	if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest' || strpos($script, '/classes/') !== false || substr($script, -8) === '/api.php' || substr($script, -8) === '_api.php') {
+		header('Content-Type: application/json');
+		die((string)json_encode(['status' => 'failed', 'ok' => false, 'msg' => $msg]));
+	}
+	die('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Account not active</title>'
+		. '<body style="font-family:sans-serif;padding:24px"><p>' . htmlspecialchars($msg) . '</p><p><a href="' . base_url . '">Continue</a></p></body>');
+})();
+
 // Central authorisation for admin view files requested directly (modal forms,
 // exports, sub-pages): the router's page gate cannot see these requests.
 // 1) Every file under /admin/ needs a signed-in staff session. Without it a modal form such as

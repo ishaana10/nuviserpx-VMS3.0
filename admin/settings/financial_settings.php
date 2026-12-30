@@ -94,7 +94,7 @@
                 </div>
                 <div class="col-md-4 form-group">
                     <label for="default_vat_rate" class="font-weight-bold text-dark text-sm">Default VAT / Sales Tax Rate (%)</label>
-                    <input type="number" step="0.01" name="default_vat_rate" id="default_vat_rate" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars($_settings->info('default_vat_rate') ?: '15.00') ?>" placeholder="15.00">
+                    <input type="number" step="0.01" name="default_vat_rate" id="default_vat_rate" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars((string)($_settings->info('default_vat_rate') ?: number_format((new \App\Services\TaxService($conn, $_settings))->defaultRate('sale') ?: 12.5, 2, '.', ''))) ?>" placeholder="12.50">
                 </div>
             </div>
         </form>

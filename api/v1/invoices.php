@@ -8,6 +8,8 @@
  *   PUT    /api/v1/invoices.php?id=123          update invoice (fires invoice.updated)
  *   PATCH  /api/v1/invoices.php?id=123          partial update (fires invoice.updated); {"status":"unpaid"} releases a draft
  *   POST body may carry external_ref (unique per tenant; a repeat returns the first invoice with duplicate:true) and status draft|unpaid
+ *   A sale another system already signed with FRCS: send fiscal_invoice_number (and fiscal_time) on POST, or when a draft is
+ *   released. Needs "Accept sales already signed by another system" in the FRCS VMS settings; the ERP then never signs it.
  *   POST   /api/v1/invoices.php?id=123&action=pay   record a payment against the invoice
  *   DELETE /api/v1/invoices.php?id=123          delete invoice (fires invoice.deleted)
  *
@@ -199,6 +201,16 @@ if ($method === 'POST') {
     }
     $ext_sql = $ext_ref !== null ? "'" . $conn->real_escape_string($ext_ref) . "'" : 'NULL';
 
+    // Already signed by the system that made the sale?
+    $fiscalSvc = new \App\Services\FiscalisationService($conn);
+    $elsewhere = $fiscalSvc->externalInput((int)$api_tenant_id, $input['fiscal_invoice_number'] ?? null, $input['fiscal_time'] ?? null);
+    if (isset($elsewhere['error'])) {
+        api_respond(400, ['status' => 'failed', 'message' => $elsewhere['error']]);
+    }
+    if ($elsewhere && $new_status === 'draft') {
+        api_respond(400, ['status' => 'failed', 'message' => 'A sale that is already signed cannot be a draft. Send it without a status, or send the number when the draft is released.']);
+    }
+
     // A request that names no tax but has taxed lines would be signed as untaxed.
     if (!isset($input['tax_amount']) && (new \App\Services\FiscalisationService($conn))->enabled((int)$api_tenant_id)
         && array_filter((array)($input['items'] ?? []), fn ($it) => (float)($it['tax_rate'] ?? 0) > 0)) {
@@ -212,38 +224,58 @@ if ($method === 'POST') {
     }
     $party = $party_q->fetch_assoc();
 
-    $conn->query("INSERT INTO `invoice_list` SET
-        `tenant_id` = '{$api_tenant_id}', `invoice_no` = '{$invoice_no}', `party_id` = '{$party_id}',
-        `invoice_date` = '{$invoice_date}', `due_date` = '{$due_date}', `subtotal` = '{$subtotal}',
-        `tax_amount` = '{$tax_amount}', `discount` = '{$discount}', `total` = '{$total}',
-        `balance` = '{$total}', `status` = '{$new_status}', `notes` = '{$notes}', `external_ref` = {$ext_sql}");
+    $errno = 0;
+    $write = function () use ($conn, $input, $api_tenant_id, $invoice_no, $party_id, $invoice_date, $due_date, $subtotal, $tax_amount, $discount, $total, $new_status, $notes, $ext_sql, &$errno): int {
+        $conn->query("INSERT INTO `invoice_list` SET
+            `tenant_id` = '{$api_tenant_id}', `invoice_no` = '{$invoice_no}', `party_id` = '{$party_id}',
+            `invoice_date` = '{$invoice_date}', `due_date` = '{$due_date}', `subtotal` = '{$subtotal}',
+            `tax_amount` = '{$tax_amount}', `discount` = '{$discount}', `total` = '{$total}',
+            `balance` = '{$total}', `status` = '{$new_status}', `notes` = '{$notes}', `external_ref` = {$ext_sql}");
+        $errno = (int)$conn->errno;
+        if ($conn->error) {
+            \App\Support\Db::log($conn);
+            return 0;
+        }
+        $inv_id = (int)$conn->insert_id;
 
-    if ($conn->errno === 1062 && $ext_ref !== null) {
+        if (isset($input['items']) && is_array($input['items'])) {
+            foreach ($input['items'] as $it) {
+                $i_name = isset($it['item_name']) ? $conn->real_escape_string($it['item_name']) : 'API Item';
+                $i_desc = isset($it['description']) ? $conn->real_escape_string($it['description']) : '';
+                $i_qty = isset($it['qty']) ? (float)$it['qty'] : 1;
+                $i_price = isset($it['unit_price']) ? (float)$it['unit_price'] : 0;
+                $i_tax_rate = isset($it['tax_rate']) ? (float)$it['tax_rate'] : 0;
+                $i_tax_amt = round(($i_qty * $i_price) * ($i_tax_rate / 100), 2);
+                $i_amt = isset($it['amount']) ? (float)$it['amount'] : round(($i_qty * $i_price) + $i_tax_amt, 2);
+                $conn->query("INSERT INTO `invoice_items` SET `invoice_id` = '{$inv_id}', `item_name` = '{$i_name}',
+                    `description` = '{$i_desc}', `qty` = '{$i_qty}', `unit_price` = '{$i_price}',
+                    `tax_rate` = '{$i_tax_rate}', `tax_amount` = '{$i_tax_amt}', `amount` = '{$i_amt}'");
+            }
+        }
+        return $inv_id;
+    };
+
+    if ($elsewhere) {
+        $saved = $fiscalSvc->recordExternal((int)$api_tenant_id, $elsewhere['number'], $elsewhere['time'], $write);
+        $inv_id = (int)($saved['id'] ?? 0);
+    } else {
+        $saved = [];
+        $inv_id = $write();
+    }
+
+    if ($inv_id <= 0 && $ext_ref !== null && ($errno === 1062 || isset($saved['used_by']))) {
         // A concurrent request with the same external_ref won the race: return its invoice.
         $dup = ExternalInvoiceRef::find($conn, (int)$api_tenant_id, $ext_ref);
         if ($dup) {
             api_respond(200, ['status' => 'success', 'duplicate' => true, 'invoice_id' => (int)$dup['id'], 'invoice_no' => $dup['invoice_no']]);
         }
     }
-    if ($conn->error) {
-        \App\Support\Db::log($conn);
-        api_respond(500, ['status' => 'failed', 'message' => 'Failed to create invoice.']);
+    if (isset($saved['used_by'])) {
+        api_respond(409, ['status' => 'failed', 'message' => 'fiscal_invoice_number ' . $elsewhere['number'] . ' has already been used.']
+            + ($saved['used_by'] > 0 ? ['invoice_id' => $saved['used_by']] : []));
     }
-    $inv_id = (int)$conn->insert_id;
-
-    if (isset($input['items']) && is_array($input['items'])) {
-        foreach ($input['items'] as $it) {
-            $i_name = isset($it['item_name']) ? $conn->real_escape_string($it['item_name']) : 'API Item';
-            $i_desc = isset($it['description']) ? $conn->real_escape_string($it['description']) : '';
-            $i_qty = isset($it['qty']) ? (float)$it['qty'] : 1;
-            $i_price = isset($it['unit_price']) ? (float)$it['unit_price'] : 0;
-            $i_tax_rate = isset($it['tax_rate']) ? (float)$it['tax_rate'] : 0;
-            $i_tax_amt = round(($i_qty * $i_price) * ($i_tax_rate / 100), 2);
-            $i_amt = isset($it['amount']) ? (float)$it['amount'] : round(($i_qty * $i_price) + $i_tax_amt, 2);
-            $conn->query("INSERT INTO `invoice_items` SET `invoice_id` = '{$inv_id}', `item_name` = '{$i_name}',
-                `description` = '{$i_desc}', `qty` = '{$i_qty}', `unit_price` = '{$i_price}',
-                `tax_rate` = '{$i_tax_rate}', `tax_amount` = '{$i_tax_amt}', `amount` = '{$i_amt}'");
-        }
+    if ($inv_id <= 0) {
+        api_respond(500, ['status' => 'failed', 'message' => 'Failed to create invoice.']);
     }
 
     if (in_array($new_status, \App\Support\CustomerPortal::INVOICE_STATUSES, true)) {
@@ -257,7 +289,9 @@ if ($method === 'POST') {
         'invoice_date' => $invoice_date, 'due_date' => $due_date,
     ]);
 
-    $fiscal = $new_status === 'draft' ? null : (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, $inv_id, true);
+    // A sale signed elsewhere is answered with its record; nothing is sent to FRCS for it.
+    $fiscal = $elsewhere ? ['status' => 'external', 'sdc_invoice_number' => $elsewhere['number'], 'error_message' => null]
+        : ($new_status === 'draft' ? null : $fiscalSvc->signInvoice((int)$api_tenant_id, $inv_id, true));
 
     api_respond(201, ($fiscal ? ['fiscal' => ['status' => $fiscal['status'], 'number' => $fiscal['sdc_invoice_number'], 'error' => $fiscal['error_message']]] : []) + [
         'status' => 'success',
@@ -289,6 +323,11 @@ if ($method === 'PUT' || $method === 'PATCH') {
             }
         }
     }
+    $fiscalSvc = new \App\Services\FiscalisationService($conn);
+    $elsewhere = $fiscalSvc->externalInput((int)$api_tenant_id, $input['fiscal_invoice_number'] ?? null, $input['fiscal_time'] ?? null);
+    if (isset($elsewhere['error'])) {
+        api_respond(400, ['status' => 'failed', 'message' => $elsewhere['error']]);
+    }
     if (empty($fields)) api_respond(400, ['status' => 'failed', 'message' => 'No updatable fields supplied.']);
     if ($locked = (new \App\Services\FiscalisationService($conn))->lockProblem((int)$api_tenant_id, 'invoice', (int)$id)) {
         api_respond(409, ['status' => 'failed', 'message' => $locked]);
@@ -302,8 +341,27 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $fields[] = "`balance` = '" . \App\Services\CreditNoteService::outstanding($new_total, $paid, $cr) . "'";
     }
 
-    $conn->query("UPDATE `invoice_list` SET " . implode(', ', $fields) . " WHERE id = '{$id}' AND tenant_id = '{$api_tenant_id}'");
-    if ($conn->error) { \App\Support\Db::log($conn); api_respond(500, ['status' => 'failed', 'message' => 'Update failed.']); }
+    $update = "UPDATE `invoice_list` SET " . implode(', ', $fields) . " WHERE id = '{$id}' AND tenant_id = '{$api_tenant_id}'";
+    if ($elsewhere) {
+        // Only while the ERP has not issued it: after that it may already have been signed here.
+        if (($inv['status'] ?? '') !== 'draft' || ($input['status'] ?? null) !== 'unpaid') {
+            api_respond(409, ['status' => 'failed', 'message' => 'fiscal_invoice_number can only be added when a draft is released ({"status":"unpaid"}).']);
+        }
+        $saved = $fiscalSvc->recordExternal((int)$api_tenant_id, $elsewhere['number'], $elsewhere['time'], function () use ($conn, $update, $id): int {
+            if (!$conn->query($update)) {
+                \App\Support\Db::log($conn);
+                return 0;
+            }
+            return $id;
+        });
+        if (isset($saved['used_by'])) {
+            api_respond(409, ['status' => 'failed', 'message' => 'fiscal_invoice_number ' . $elsewhere['number'] . ' has already been used.']);
+        }
+        if (empty($saved['id'])) { api_respond(500, ['status' => 'failed', 'message' => 'Update failed.']); }
+    } else {
+        $conn->query($update);
+        if ($conn->error) { \App\Support\Db::log($conn); api_respond(500, ['status' => 'failed', 'message' => 'Update failed.']); }
+    }
 
     $updated = inv_fetch($conn, $api_tenant_id, $id);
     if (($updated['status'] ?? '') === 'cancelled') {
