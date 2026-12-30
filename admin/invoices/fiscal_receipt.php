@@ -23,6 +23,37 @@ if (!$_settings->can_access($doc['source_type'] === 'sales_order' ? 'sales_order
     die('You do not have permission to view this receipt.');
 }
 header('Cache-Control: private, no-store, max-age=0');
+
+// In the company's own invoice format; the plain FRCS text below only when it cannot be laid out.
+if (($parts = \App\Support\FiscalJournal::of($doc)) !== null) {
+    $brand = \App\Support\TenantDocFormat::letterhead($conn, $tenant);
+    $tmpl = \App\Support\TenantDocFormat::template($conn, $tenant);
+    $extra = ['notes' => ['' => (string)($tmpl['footer_notes'] ?? '')]];
+    if ($doc['source_type'] === 'sales_order') {
+        $o = $conn->query("SELECT s.order_no, s.order_date, p.name, p.address FROM sales_order_list s LEFT JOIN party_list p ON p.id = s.party_id AND p.tenant_id = s.tenant_id
+            WHERE s.id = " . (int)$doc['source_id'] . " AND s.tenant_id = {$tenant}");
+        if ($o && ($so = $o->fetch_assoc())) {
+            $extra['refs'] = ['Quote no.' => (string)$so['order_no'], 'Date' => date('d M Y', strtotime((string)$so['order_date']))];
+            $extra['customer'] = ['name' => (string)$so['name'], 'address' => (string)$so['address']];
+        }
+    }
+    $pdf = new \App\Support\PdfDoc('P', 'mm', 'A4');
+    $tp = \App\Support\PdfTemplate::from($tmpl);
+    $pdf->bodyFont = $tp->font;
+    $pdf->pageBg = $tp->bg;
+    $pdf->SetMargins(15, 15, 15);
+    $pdf->SetAutoPageBreak(true, 20);
+    $pdf->AliasNbPages('{nb}');
+    $pdf->footerText = \App\Support\PdfDoc::t((string)$brand['name'] . ' - ' . ucfirst($doc['invoice_type']) . ' ' . $doc['transaction_type']);
+    \App\Support\FiscalInvoicePdf::draw($pdf, $tp, $brand, $doc, $parts, $extra);
+    $data = $pdf->Output('S');
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="' . ucfirst($doc['invoice_type']) . '-' . $id . '.pdf"');
+    header('Content-Length: ' . strlen($data));
+    header('X-Content-Type-Options: nosniff');
+    echo $data;
+    exit;
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">

@@ -54,17 +54,19 @@ final class TenantDocFormat
         return $b;
     }
 
-    /** @return array{label_color:string,footer_notes:string} */
+    /** @return array<string,string> every look setting of the company's invoice template ('' = use the default) */
     public static function template(mysqli $conn, int $tenantId): array
     {
-        $t = ['label_color' => '', 'footer_notes' => ''];
-        $q = $conn->prepare("SELECT label_color, footer_notes FROM invoice_templates WHERE tenant_id = ? LIMIT 1");
+        $t = ['template_name' => '', 'bg_color' => '', 'label_color' => '', 'font_color' => '', 'font_family' => '', 'footer_notes' => ''];
+        $q = $conn->prepare("SELECT * FROM invoice_templates WHERE tenant_id = ? LIMIT 1");
         if ($q) {
             $q->bind_param('i', $tenantId);
             $q->execute();
             $r = $q->get_result();
             if ($r && ($row = $r->fetch_assoc())) {
-                $t = ['label_color' => (string)$row['label_color'], 'footer_notes' => (string)($row['footer_notes'] ?? '')];
+                foreach (array_keys($t) as $k) {
+                    $t[$k] = (string)($row[$k] ?? '');
+                }
             }
         }
         return $t;
