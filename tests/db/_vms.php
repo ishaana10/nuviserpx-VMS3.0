@@ -1,6 +1,7 @@
 <?php
 /** Shared set-up for the VMS tests: a fresh company, a fake FRCS, and the invoice / credit note services. */
 require __DIR__ . '/_harness.php';
+date_default_timezone_set('Pacific/Fiji');   // as the application runs
 
 use App\Services\FiscalisationService;
 
