@@ -67,12 +67,6 @@ parameters:
 			path: src/Services/ExtrafieldService.php
 
 		-
-			message: '#^Property App\\Services\\FiscalizationService\:\:\$container is never read, only written\.$#'
-			identifier: property.onlyWritten
-			count: 1
-			path: src/Services/FiscalizationService.php
-
-		-
 			message: '#^Property App\\Services\\FixedAssetService\:\:\$container is never read, only written\.$#'
 			identifier: property.onlyWritten
 			count: 1

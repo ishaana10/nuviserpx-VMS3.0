@@ -58,11 +58,17 @@ if($method === 'POST'){
             $inv_id = intval($input['invoice_id']);
             // The invoice must belong to the API key's company - an id alone
             // never reaches another tenant's data.
-            $fcRow = $conn->query("SELECT currency FROM `invoice_list` WHERE id = '{$inv_id}' AND tenant_id = '{$api_tenant_id}'")->fetch_assoc();
+            $fcRow = $conn->query("SELECT currency, status FROM `invoice_list` WHERE id = '{$inv_id}' AND tenant_id = '{$api_tenant_id}'")->fetch_assoc();
             if (!$fcRow) {
                 $conn->query("DELETE FROM `payment_list` WHERE id = '{$pay_id}' AND tenant_id = '{$api_tenant_id}'");
                 http_response_code(404);
                 echo json_encode(['status' => 'not_found', 'message' => 'Invoice not found.']);
+                exit;
+            }
+            if (($fcRow['status'] ?? '') === 'draft' && (new \App\Services\FiscalisationService($conn))->enabled((int)$api_tenant_id)) {
+                $conn->query("DELETE FROM `payment_list` WHERE id = '{$pay_id}' AND tenant_id = '{$api_tenant_id}'");
+                http_response_code(409);
+                echo json_encode(['status' => 'failed', 'message' => 'Issue the draft before recording a payment.']);
                 exit;
             }
             if (!empty($fcRow['currency'])) {

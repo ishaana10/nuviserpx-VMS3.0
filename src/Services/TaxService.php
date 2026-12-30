@@ -191,6 +191,15 @@ class TaxService
             return $this->fail("A tax rate called “{$name}” already exists.");
         }
 
+        // The FRCS label is only written while VMS is on, so a save made while it is off leaves it as it was.
+        $label = null;
+        if (\App\Support\Features::vms() && isset($post['fiscal_label'])) {
+            if (!is_string($post['fiscal_label']) || mb_strlen(trim($post['fiscal_label'])) > 10) {
+                return $this->fail('The FRCS label can be at most 10 characters.');
+            }
+            $label = trim($post['fiscal_label']);
+        }
+
         $this->conn->begin_transaction();
         try {
             if ($default) {
@@ -207,6 +216,14 @@ class TaxService
             }
             if (!$up->execute()) {
                 throw new \RuntimeException(\App\Support\Db::oops($this->conn));
+            }
+            if ($label !== null) {
+                $rowId = $id ?: (int)$this->conn->insert_id;
+                $fl = $this->conn->prepare("UPDATE tax_codes SET fiscal_label = NULLIF(?, '') WHERE id = ? AND tenant_id = ?");
+                $fl->bind_param('sii', $label, $rowId, $t);
+                if (!$fl->execute()) {
+                    throw new \RuntimeException(\App\Support\Db::oops($this->conn));
+                }
             }
             $this->conn->commit();
         } catch (\Throwable $e) {

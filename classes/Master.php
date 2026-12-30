@@ -611,28 +611,28 @@ class Master extends DBConnection
         return $this->container->make(\App\Services\FiscalizationService::class)->save_tenant_vms_settings();
     }
 
-    public function test_sdc_ping()
+    public function test_vms_connection()
     {
         if (!\App\Support\Features::vms()) {
             return json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
         }
-        return $this->container->make(\App\Services\FiscalizationService::class)->test_sdc_ping();
+        return $this->container->make(\App\Services\FiscalizationService::class)->test_vms_connection();
     }
 
-    public function simulate_vms_fiscalization()
+    public function retry_fiscal_document()
     {
         if (!\App\Support\Features::vms()) {
             return json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
         }
-        return $this->container->make(\App\Services\FiscalizationService::class)->simulate_vms_fiscalization();
+        return $this->container->make(\App\Services\FiscalizationService::class)->retry_fiscal_document();
     }
 
-    public function upload_tenant_vsdc_cert()
+    public function issue_fiscal_copy()
     {
         if (!\App\Support\Features::vms()) {
             return json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
         }
-        return $this->container->make(\App\Services\FiscalizationService::class)->upload_tenant_vsdc_cert();
+        return $this->container->make(\App\Services\FiscalizationService::class)->issue_fiscal_copy();
     }
     public function save_journal()
     {
@@ -1758,7 +1758,7 @@ $allowed_actions = [
     'terminate_session', 'approve_payroll_run', 'reject_payroll_run', 'approve_payroll_remittance',
     'reject_payroll_remittance', 'pay_payroll_salaries', 'reverse_payroll_payment', 'remit_payroll_liability',
     'reverse_payroll_remittance', 'cancel_retro_pay', 'apply_retro_pay', 'save_tenant_vms_settings',
-    'test_sdc_ping', 'simulate_vms_fiscalization', 'upload_tenant_vsdc_cert',
+    'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy',
     'save_platform_invoice', 'record_platform_payment', 'void_platform_invoice',
 ];
 

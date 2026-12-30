@@ -195,7 +195,6 @@
                     <a href="#section-branding" class="nav-link active"><i class="fas fa-building text-primary"></i> Branding & Identification</a>
                     <a href="#section-portal" class="nav-link"><i class="fas fa-user-shield text-success"></i> Customer Portal Controls</a>
                     <a href="#section-smtp" class="nav-link"><i class="fas fa-envelope-open-text text-info"></i> Email & SMTP Settings</a>
-                    <?php if(\App\Support\Features::vms()): ?><a href="#section-vms" class="nav-link"><i class="fas fa-microchip text-warning"></i> FRCS VMS Integration</a><?php endif; ?>
                     <a href="#section-navigation" class="nav-link"><i class="fas fa-bars text-secondary"></i> Sidebar Navigation</a>
                 </div>
             </div>
@@ -367,40 +366,6 @@
                         </div>
                     </div>
                 </div>
-
-                <?php if(\App\Support\Features::vms()): ?>
-                <!-- CARD 3: FRCS VMS INTEGRATION -->
-                <div class="settings-card" id="section-vms">
-                    <div class="settings-card-header">
-                        <h2 class="settings-card-title"><i class="fas fa-microchip text-warning"></i> FRCS VMS (VAT Monitoring System) Integration</h2>
-                    </div>
-                    <div class="settings-card-body">
-                        <div class="row mb-3">
-                            <div class="col-md-7 form-group">
-                                <label for="vms_url" class="form-label-custom">SDC Server / VMS API Endpoint URL</label>
-                                <input type="text" class="form-control form-control-modern" name="vms_url" id="vms_url" value="<?php echo $_settings->info('vms_url') ? $_settings->info('vms_url') : 'http://localhost:8088/api/v1/sdc' ?>" placeholder="e.g. http://sdc.frcs.org.fj/api/v1">
-                            </div>
-                            <div class="col-md-5 form-group">
-                                <label for="vms_status" class="form-label-custom">VMS Integration Mode</label>
-                                <select name="vms_status" id="vms_status" class="form-control form-control-modern">
-                                    <option value="1" <?php echo $_settings->info('vms_status') == '1' ? 'selected' : '' ?>>Enabled (Production / SDC Live)</option>
-                                    <option value="2" <?php echo $_settings->info('vms_status') == '2' ? 'selected' : '' ?>>Sandbox / Test Environment</option>
-                                    <option value="0" <?php echo $_settings->info('vms_status') == '0' || !$_settings->info('vms_status') ? 'selected' : '' ?>>Disabled</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="row">
-                            <div class="col-md-6 form-group mb-0">
-                                <label for="vms_tin" class="form-label-custom">Taxpayer TIN Number</label>
-                                <input type="text" class="form-control form-control-modern" name="vms_tin" id="vms_tin" value="<?php echo $_settings->info('vms_tin') ?>" placeholder="e.g. 50-00000-0-0">
-                                <small class="text-muted">Assigned Revenue & Customs Service TIN</small>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <?php endif; /* FRCS VMS: not in this release */ ?>
 
                 <!-- CARD 4: NAVIGATION CUSTOMIZATION -->
                 <div class="settings-card" id="section-navigation">

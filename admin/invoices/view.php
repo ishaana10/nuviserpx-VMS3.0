@@ -85,6 +85,9 @@ $tmpl['label_color'] = \App\Support\InvoiceStyle::colour($tmpl['label_color']) ?
 $tmpl['font_color']  = \App\Support\InvoiceStyle::colour($tmpl['font_color']) ?? '#334155';
 $tmpl['font_family'] = \App\Support\InvoiceStyle::family($tmpl['font_family']) ?? 'sans-serif';
 
+// Not printable or sendable while FRCS has not signed it.
+$fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationService($conn))->outputProblem((int)$tenant_id, 'invoice', $id) : null;
+
 $status_class = [
     'draft'          => 'warning',
     'unpaid'         => 'danger',
@@ -134,6 +137,10 @@ $status_class = [
     <?php endif; ?>
 </style>
 
+<?php if ($fiscalHold !== null): ?>
+<div class="alert alert-warning"><i class="fas fa-exclamation-triangle mr-1"></i> <?= htmlspecialchars($fiscalHold) ?></div>
+<style>@media print { #print-area { display: none !important; } .content-wrapper::before { content: "Not signed by FRCS yet: this invoice cannot be printed."; } }</style>
+<?php endif; ?>
 <div class="card card-outline card-primary">
     <div class="card-header no-print d-flex justify-content-between align-items-center">
         <h3 class="card-title m-0">
@@ -170,23 +177,27 @@ $status_class = [
                 <i class="fa fa-ban"></i> Cancel invoice
             </button>
             <?php endif; ?>
-            <?php if($invoice['status'] !== 'draft'): ?>
+            <?php if($invoice['status'] !== 'draft' && $fiscalHold === null): ?>
             <button type="button" id="btn_email_inv" class="btn btn-sm btn-warning">
                 <i class="fa fa-envelope"></i> Email Invoice
             </button>
             <?php endif; ?>
+            <?php if ($fiscalHold === null): ?>
             <a href="invoices/invoice_pdf.php?id=<?= (int)$invoice['id'] ?>" target="_blank" rel="noopener" class="btn btn-sm btn-info">
                 <i class="fa fa-file-pdf"></i> View PDF
             </a>
             <a href="invoices/invoice_pdf.php?id=<?= (int)$invoice['id'] ?>&download=1" class="btn btn-sm btn-outline-info">
                 <i class="fa fa-download"></i> Download
             </a>
+            <?php endif; ?>
             <a href="./?page=invoices/manage_invoice&clone=<?= (int)$invoice['id'] ?>" class="btn btn-sm btn-outline-secondary" title="Start a new invoice with the same customer and lines">
                 <i class="fa fa-clone"></i> Clone
             </a>
+            <?php if ($fiscalHold === null): ?>
             <button onclick="nvPrintInvoice()" class="btn btn-sm btn-secondary">
                 <i class="fa fa-print"></i> Print Invoice
             </button>
+            <?php endif; ?>
             <a href="./?page=invoices" class="btn btn-sm btn-default">
                 <i class="fa fa-arrow-left"></i> Back to List
             </a>
@@ -408,6 +419,10 @@ $status_class = [
             });
         });
         </script>
+        <?php if (\App\Support\Features::vms()) {
+            $fiscalTenant = (int)$tenant_id; $fiscalInvoiceId = $id; $fiscalStaff = true;
+            include __DIR__ . '/fiscal_panel.inc.php';
+        } ?>
         <div class="row mt-5 pt-4">
             <div class="col-6 text-center">
                 <p class="border-top pt-2 mb-0 font-weight-bold">Customer Signature</p>
@@ -419,9 +434,11 @@ $status_class = [
     </div>
 
     <div class="card-footer text-center no-print">
+        <?php if ($fiscalHold === null): ?>
         <button onclick="nvPrintInvoice()" class="btn btn-primary">
             <i class="fa fa-print"></i> Print Invoice
         </button>
+        <?php endif; ?>
         <a href="./?page=invoices" class="btn btn-default">
             <i class="fa fa-arrow-left"></i> Back to Invoices
         </a>

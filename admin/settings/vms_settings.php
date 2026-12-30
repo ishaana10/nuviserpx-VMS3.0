@@ -1,139 +1,97 @@
 <?php
-$tenant_id = $_settings->active_tenant_id();
+/** FRCS VMS connection for this company. Secrets are saved encrypted and never sent back to the page. */
+$tenant_id = (int)$_settings->active_tenant_id();
+$cfg = (new \App\Services\VmsSettingsService($conn))->get($tenant_id) ?? [];
+$rates = (new \App\Services\FiscalisationService($conn))->taxRates($tenant_id);
+$h = static fn ($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$env = $cfg['environment'] ?? 'sandbox';
 
-require_once(base_app . 'src/Services/VmsService.php');
-$vmsService = new \App\Services\VmsService($conn, $_settings);
-$config = $vmsService->getTenantVmsConfig($tenant_id);
+$uq = $conn->prepare("SELECT d.*, i.invoice_no, n.note_no, n.document_id FROM fiscal_documents d
+    LEFT JOIN invoice_list i ON d.source_type = 'invoice' AND i.id = d.source_id AND i.tenant_id = d.tenant_id
+    LEFT JOIN credit_notes n ON d.source_type = 'credit_note' AND n.id = d.source_id AND n.tenant_id = d.tenant_id
+    WHERE d.tenant_id = ? AND d.status <> 'signed' ORDER BY d.id DESC LIMIT 200");
+$unsigned = [];
+if ($uq) {
+    $uq->bind_param('i', $tenant_id);
+    $uq->execute();
+    $unsigned = $uq->get_result()->fetch_all(MYSQLI_ASSOC);
+}
 ?>
-
-<div class="card card-outline card-warning shadow-sm rounded-0">
-    <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title font-weight-bold"><i class="fas fa-microchip text-warning mr-2"></i> Tenant FRCS VMS v3.0 Integration & SDC Configuration</h3>
-        <div class="card-tools">
-            <button type="submit" form="tenant-vms-form" class="btn btn-sm btn-primary btn-flat font-weight-bold"><i class="fas fa-save mr-1"></i> Save VMS Settings</button>
-        </div>
-    </div>
+<div class="card card-outline card-warning shadow-sm">
+    <div class="card-header"><h3 class="card-title font-weight-bold"><i class="fas fa-microchip text-warning mr-2"></i> FRCS VMS connection</h3></div>
     <div class="card-body">
-        <form action="" id="tenant-vms-form">
-            <div class="alert alert-warning border-warning text-sm mb-4">
-                <i class="fas fa-exclamation-triangle mr-2"></i> Configure Revenue & Customs Service (FRCS) VAT Monitoring System (VMS v3.0) SDC Smartcard parameters for fiscal invoice generation.
+        <form id="vms-form" enctype="multipart/form-data" autocomplete="off">
+            <div class="form-row">
+                <div class="form-group col-md-3"><label>Environment</label>
+                    <select name="environment" class="form-control">
+                        <option value="sandbox" <?= $env === 'sandbox' ? 'selected' : '' ?>>Sandbox (testing)</option>
+                        <option value="production" <?= $env === 'production' ? 'selected' : '' ?>>Production</option>
+                    </select></div>
+                <div class="form-group col-md-9"><label>V-SDC address</label>
+                    <input type="url" name="vsdc_url" class="form-control" value="<?= $h($cfg['vsdc_url'] ?? \App\Services\VmsSettingsService::SANDBOX_URL) ?>"></div>
+                <div class="form-group"><label>Accredited POS number</label>
+                    <input type="text" name="pos_number" class="form-control" maxlength="60" value="<?= $h($cfg['pos_number'] ?? '') ?>" placeholder="Accreditation number/version (leave blank until accredited)"></div>
             </div>
-
-            <div class="row">
-                <div class="col-md-6 form-group">
-                    <label for="mode" class="font-weight-bold text-dark text-sm">VMS Integration Mode</label>
-                    <select name="mode" id="mode" class="form-control form-control-sm rounded-0" required>
-                        <option value="sandbox" <?= ($config['mode'] ?? 'sandbox') == 'sandbox' ? 'selected' : '' ?>>Sandbox / Test Environment Simulator</option>
-                        <option value="production" <?= ($config['mode'] ?? '') == 'production' ? 'selected' : '' ?>>Production (Live SDC Smartcard Device)</option>
-                        <option value="disabled" <?= ($config['mode'] ?? '') == 'disabled' ? 'selected' : '' ?>>Disabled</option>
-                    </select>
-                </div>
-                <div class="col-md-6 form-group">
-                    <label for="tin" class="font-weight-bold text-dark text-sm">Taxpayer TIN Number <span class="text-danger">*</span></label>
-                    <input type="text" name="tin" id="tin" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars($config['tin'] ?? '50-00000-0-0') ?>" placeholder="e.g. 50-00000-0-0" required>
-                </div>
+            <div class="form-row">
+                <div class="form-group col-md-4"><label>Certificate (.pfx)</label>
+                    <input type="file" name="pfx" class="form-control-file" accept=".pfx,.p12">
+                    <small class="text-muted"><?php if (!empty($cfg['pfx_enc'])): ?>Saved: <?= $h($cfg['cert_subject']) ?>, expires <?= $h(substr((string)$cfg['cert_expires_at'], 0, 10)) ?>. Choose a file only to replace it.<?php else: ?>No certificate saved.<?php endif; ?></small></div>
+                <div class="form-group col-md-4"><label>Certificate password</label>
+                    <input type="password" name="pfx_password" class="form-control" autocomplete="new-password" placeholder="<?= !empty($cfg['pfx_password_enc']) ? 'Saved (leave blank to keep)' : '' ?>"></div>
+                <div class="form-group col-md-4"><label>PAC</label>
+                    <input type="password" name="pac" class="form-control" maxlength="32" autocomplete="new-password" placeholder="<?= !empty($cfg['pac_enc']) ? 'Saved (leave blank to keep)' : '' ?>"></div>
             </div>
-
-            <div class="row">
-                <div class="col-md-8 form-group">
-                    <label for="sdc_url" class="font-weight-bold text-dark text-sm">SDC Server API Endpoint URL <span class="text-danger">*</span></label>
-                    <input type="text" name="sdc_url" id="sdc_url" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars($config['sdc_url'] ?? 'http://localhost:8088/api/v1/sdc') ?>" placeholder="e.g. http://localhost:8088/api/v1/sdc" required>
-                </div>
-                <div class="col-md-4 form-group">
-                    <label for="default_tax_group" class="font-weight-bold text-dark text-sm">Default Tax Label</label>
-                    <select name="default_tax_group" id="default_tax_group" class="form-control form-control-sm rounded-0">
-                        <option value="A" <?= ($config['default_tax_group'] ?? 'A') == 'A' ? 'selected' : '' ?>>Label A (VAT Standard 15%)</option>
-                        <option value="B" <?= ($config['default_tax_group'] ?? '') == 'B' ? 'selected' : '' ?>>Label B (Tax Exempt 0%)</option>
-                        <option value="C" <?= ($config['default_tax_group'] ?? '') == 'C' ? 'selected' : '' ?>>Label C (Zero Rated Exports 0%)</option>
-                    </select>
-                </div>
+            <div class="form-group"><label>FRCS authority certificate (.cer, optional)</label>
+                <input type="file" name="ca_cer" class="form-control-file" accept=".cer,.crt,.pem">
+                <small class="text-muted"><?= !empty($cfg['ca_pem']) ? 'One is saved.' : 'Only needed if this server does not already trust the FRCS certificate.' ?></small></div>
+            <div class="custom-control custom-switch mb-3">
+                <input type="checkbox" class="custom-control-input" id="vms_enabled" name="enabled" value="1" <?= !empty($cfg['enabled']) ? 'checked' : '' ?>>
+                <label class="custom-control-label" for="vms_enabled">Sign invoices and credit notes with FRCS</label>
             </div>
-
-            <div class="row mb-3">
-                <div class="col-md-6 form-group">
-                    <label for="pos_operator_id" class="font-weight-bold text-dark text-sm">POS Operator ID</label>
-                    <input type="text" name="pos_operator_id" id="pos_operator_id" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars($config['pos_operator_id'] ?? 'OPERATOR_01') ?>" placeholder="OPERATOR_01">
-                </div>
-                <div class="col-md-6 form-group">
-                    <label for="pac_code" class="font-weight-bold text-dark text-sm">SDC Smartcard PAC Code</label>
-                    <input type="password" name="pac_code" id="pac_code" class="form-control form-control-sm rounded-0" value="<?= htmlspecialchars($config['pac_code'] ?? '') ?>" placeholder="PAC Verification Code">
-                </div>
-            </div>
+            <button type="submit" class="btn btn-primary font-weight-bold"><i class="fas fa-save mr-1"></i> Save</button>
+            <button type="button" class="btn btn-outline-secondary ml-1" id="vms-test"><i class="fas fa-sync mr-1"></i> Test connection / refresh tax labels</button>
         </form>
 
-        <h5 class="font-weight-bold text-dark border-top pt-3 mb-3"><i class="fas fa-certificate text-secondary mr-2"></i> Tenant FRCS PKCS#12 Digital Smartcard Certificate (.p12)</h5>
-        <form action="" id="vsdc-cert-form" enctype="multipart/form-data">
-            <div class="row align-items-end">
-                <div class="col-md-6 form-group mb-0">
-                    <label for="p12_cert" class="font-weight-bold text-dark text-sm">Upload SDC Certificate (.p12 / .pfx)</label>
-                    <input type="file" name="p12_cert" id="p12_cert" class="form-control-file text-sm" accept=".p12,.pfx" required>
-                    <small class="text-muted">Digital certificate issued by FRCS EFD Portal</small>
-                </div>
-                <div class="col-md-4 form-group mb-0">
-                    <label for="cert_pass" class="font-weight-bold text-dark text-sm">Certificate Password / Key</label>
-                    <input type="password" name="cert_pass" id="cert_pass" class="form-control form-control-sm rounded-0" placeholder="Certificate Password">
-                </div>
-                <div class="col-md-2 form-group mb-0">
-                    <button type="submit" class="btn btn-sm btn-outline-warning btn-flat font-weight-bold w-100"><i class="fas fa-upload mr-1"></i> Upload Cert</button>
-                </div>
-            </div>
-        </form>
+        <h5 class="font-weight-bold border-top pt-3 mt-4">Tax labels from FRCS</h5>
+        <?php if ($rates): ?>
+        <table class="table table-sm w-auto"><thead><tr><th>Label</th><th>Name</th><th class="text-right">Rate</th></tr></thead><tbody>
+            <?php foreach ($rates as $label => $r): ?><tr><td><?= $h($label) ?></td><td><?= $h($r['name'] ?? '') ?></td><td class="text-right"><?= $h((float)($r['rate'] ?? 0)) ?></td></tr><?php endforeach; ?>
+        </tbody></table>
+        <p class="small text-muted">Read <?= $h($cfg['tax_rates_at'] ?? '') ?></p>
+        <?php else: ?><p class="text-muted">Not read yet. Save the settings, then test the connection.</p><?php endif; ?>
+
+        <h5 class="font-weight-bold border-top pt-3 mt-4">Waiting for FRCS</h5>
+        <div class="table-responsive"><table class="table table-sm table-hover">
+            <thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Why</th><th>Attempts</th><th></th></tr></thead>
+            <tbody>
+            <?php foreach ($unsigned as $d): $invId = $d['source_type'] === 'invoice' ? (int)$d['source_id'] : (int)$d['document_id']; ?>
+                <tr>
+                    <td><a href="./?page=invoices/view&id=<?= $invId ?>"><?= $h($d['invoice_no'] ?? $d['note_no'] ?? ('#' . $d['source_id'])) ?></a></td>
+                    <td><?= $h($d['invoice_type'] . ' ' . $d['transaction_type']) ?></td>
+                    <td><span class="badge badge-<?= $d['status'] === 'pending' ? 'warning' : 'danger' ?>"><?= $h($d['status']) ?></span></td>
+                    <td><?= $h($d['error_message']) ?></td>
+                    <td><?= (int)$d['attempts'] ?></td>
+                    <td><button type="button" class="btn btn-xs btn-outline-primary vms-retry" data-id="<?= (int)$d['id'] ?>">Retry</button></td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$unsigned): ?><tr><td colspan="6" class="text-center text-muted py-3">Everything sent to FRCS is signed.</td></tr><?php endif; ?>
+            </tbody>
+        </table></div>
     </div>
 </div>
-
 <script>
-$(document).ready(function(){
-    $('#tenant-vms-form').submit(function(e){
-        e.preventDefault();
+$(function () {
+    var send = function (f, data, extra) {
         start_loader();
-        $.ajax({
-            url: _base_url_ + "classes/Master.php?f=save_tenant_vms_settings",
-            method: "POST",
-            data: $(this).serialize(),
-            dataType: "json",
-            error: err => {
-                console.log(err);
-                alert_toast("An error occurred.", "error");
-                end_loader();
-            },
-            success: function(resp){
-                if(resp.status == 'success'){
-                    alert_toast(resp.msg, "success");
-                    end_loader();
-                } else {
-                    alert_toast(resp.msg || "Failed to save VMS settings.", "error");
-                    end_loader();
-                }
-            }
-        });
-    });
-
-        $('#vsdc-cert-form').submit(function(e){
-            e.preventDefault();
-            start_loader();
-            $.ajax({
-                url: _base_url_ + "classes/Master.php?f=upload_tenant_vsdc_cert",
-                data: new FormData($(this)[0]),
-                cache: false,
-                contentType: false,
-                processData: false,
-                method: 'POST',
-                type: 'POST',
-                dataType: "json",
-                error: err => {
-                    console.log(err);
-                    alert_toast("An error occurred uploading certificate.", "error");
-                    end_loader();
-                },
-                success: function(resp){
-                    end_loader();
-                    if(resp.status == 'success'){
-                        alert_toast(resp.msg, "success");
-                    } else {
-                        alert_toast(resp.msg || "Failed to upload certificate.", "error");
-                    }
-                }
-            });
-        });
+        $.ajax($.extend({ url: _base_url_ + 'classes/Master.php?f=' + f, method: 'POST', data: data, dataType: 'json',
+            error: function () { alert_toast('An error occurred.', 'error'); end_loader(); },
+            success: function (r) {
+                if (r && r.status === 'success') { alert_toast(r.msg, 'success'); setTimeout(function () { location.reload(); }, 1000); }
+                else { alert_toast($('<div>').text((r && r.msg) || 'An error occurred.').html(), 'error'); end_loader(); }
+            } }, extra || {}));
+    };
+    $('#vms-form').on('submit', function (e) { e.preventDefault(); send('save_tenant_vms_settings', new FormData(this), {processData: false, contentType: false, cache: false}); });
+    $('#vms-test').on('click', function () { send('test_vms_connection', {}); });
+    $('.vms-retry').on('click', function () { send('retry_fiscal_document', {id: $(this).data('id')}); });
 });
 </script>

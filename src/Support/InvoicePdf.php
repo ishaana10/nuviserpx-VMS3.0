@@ -36,8 +36,9 @@ final class InvoicePdf
      * @param array $customer  party: name, party_code, address, tin, email
      * @param array $brand     tenant_branding(): name, email, phone, address, logo
      * @param array $tmpl      invoice template: label_color, footer_notes
+     * @param array $fiscal    signed fiscal_documents rows; each is printed on its own page as FRCS's receipt
      */
-    public static function render(array $invoice, array $items, array $customer, array $brand, array $tmpl, string $currency): string
+    public static function render(array $invoice, array $items, array $customer, array $brand, array $tmpl, string $currency, array $fiscal = []): string
     {
         $t = [PdfDoc::class, 't'];
         $tp = PdfTemplate::from($tmpl);
@@ -216,6 +217,75 @@ final class InvoicePdf
             $pdf->MultiCell(0, 4.8, $t(mb_substr(trim($txt), 0, 1500)));
         }
 
+        foreach ($fiscal as $doc) {
+            self::fiscalPage($pdf, $doc);
+        }
+
         return $pdf->Output('S');
+    }
+
+    /** The FRCS journal line for line in a 40-column monospace block, with the QR code at 45 mm. */
+    private static function fiscalPage(PdfDoc $pdf, array $doc): void
+    {
+        $p = FiscalReceipt::parts($doc);
+        $pdf->AddPage();
+        $pdf->SetTextColor(0, 0, 0);
+        $size = 9;
+        $pdf->SetFont('Courier', '', $size);
+        $width = $pdf->GetStringWidth(str_repeat('0', 40)) + 2;
+        $left = ($pdf->GetPageWidth() - $width) / 2;
+        $qr = function () use ($pdf, $p): void {
+            if ($p['qr'] === null || !function_exists('imagecreatefromstring')) {
+                return;
+            }
+            $gif = @imagecreatefromstring($p['qr']);
+            if (!$gif) {
+                return;
+            }
+            ob_start();
+            imagepng($gif);
+            $png = (string)ob_get_clean();
+            if ($pdf->GetY() + 49 > $pdf->GetPageHeight() - 20) {
+                $pdf->AddPage();
+            }
+            $x = ($pdf->GetPageWidth() - 45) / 2;
+            $y = $pdf->GetY() + 2;
+            if ($pdf->pngFromString($png, $x, $y, 45, 45)) {
+                if ($p['url'] !== '') {
+                    $pdf->Link($x, $y, 45, 45, $p['url']);
+                }
+                $pdf->SetY($y + 47);
+                $pdf->SetTextColor(0, 0, 0);
+            }
+        };
+        $text = function (string $line) use ($pdf, $left, $width, $size): void {
+            $pdf->SetFont('Courier', '', $size);
+            $pdf->SetX($left);
+            $pdf->Cell($width, 4, PdfDoc::t($line), 0, 1);
+        };
+        foreach ($p['lines'] as $i => [$line, $big]) {
+            if ($i === $p['qr_at']) {
+                $qr();
+            }
+            if ($big) {
+                // Twice the size of the largest total on the invoice (11 pt).
+                $pdf->SetFont('Courier', 'B', 22);
+                $pdf->Cell(0, 10, PdfDoc::t($line), 0, 1, 'C');
+            } else {
+                $text($line);
+            }
+        }
+        if ($p['qr_at'] >= count($p['lines'])) {
+            $qr();
+        }
+        foreach ($p['messages'] === '' ? [] : explode("\n", wordwrap($p['messages'], 40, "\n", true)) as $line) {
+            $text(rtrim($line, "\r"));
+        }
+        if ($p['url'] !== '') {
+            $pdf->Ln(2);
+            $pdf->SetFont('Helvetica', 'U', 9);
+            $pdf->SetTextColor(29, 78, 216);
+            $pdf->Cell(0, 5, 'Verify this invoice with FRCS', 0, 1, 'C', false, $p['url']);
+        }
     }
 }
