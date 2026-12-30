@@ -1,4 +1,7 @@
 <?php
+// Cron and command-line scripts do not load config.php: without this they run on the server's time zone (usually UTC)
+// while the website runs on Fiji time, so queued retries and document dates disagree by 12 hours.
+date_default_timezone_set('Pacific/Fiji');
 if(!defined('base_app')) define('base_app', str_replace('\\','/',__DIR__).'/' );
 
 // Redirect to installer if system is not installed and user is not accessing /install/
