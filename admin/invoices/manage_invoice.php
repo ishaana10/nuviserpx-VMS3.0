@@ -130,9 +130,12 @@ while($ac = $accounts_qry->fetch_assoc()){
     vertical-align: middle;
 }
 
-/* The FRCS label under the tax rate needs room for its text. */
 .items-table .fiscal-label { width: 100%; }
-@media (min-width: 768px) { .items-table .fiscal-label { min-width: 11rem; } }
+/* The column widths on the header hold, so a long item name or label cannot squeeze quantity and price. */
+@media (min-width: 768px) {
+    #items-table { table-layout: fixed; min-width: 940px; }
+    #items-table .select2-container { width: 100% !important; }
+}
 
 /* Phones: each invoice line is a stacked card, so nothing scrolls sideways. */
 @media (max-width: 767px) {
@@ -363,13 +366,13 @@ while($ac = $accounts_qry->fetch_assoc()){
                 <table class="table table-bordered items-table" id="items-table">
                     <thead>
                         <tr>
-                            <th width="26%">Item / Product</th>
-                            <th width="30%">Description</th>
+                            <th width="24%">Item / Product</th>
+                            <th width="16%">Description</th>
                             <th width="8%" class="text-center">Qty</th>
-                            <th width="11%" class="text-right">Price</th>
+                            <th width="12%" class="text-right">Price</th>
                             <th width="8%" class="text-center">Disc (%)</th>
-                            <th width="8%" class="text-center">Tax Rate</th>
-                            <th width="10%" class="text-right">Amount<?php echo $_settings->currency_tag() ?></th>
+                            <th width="16%" class="text-center">Tax Rate</th>
+                            <th width="12%" class="text-right">Amount<?php echo $_settings->currency_tag() ?></th>
                             <th width="4%" class="text-center"><i class="fas fa-cog"></i></th>
                         </tr>
                     </thead>
@@ -681,8 +684,10 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <div class="col-md-4 form-group">
                                 <label class="form-label-custom">Sales account</label>
                                 <select name="sales_account_id" id="item_modal_account" class="form-control form-control-modern">
+                                    <?php $sales_account = (new \App\Services\AccountDefaultsService($conn, $_settings))->resolve('revenue'); // never the first by name ?>
+                                    <?php if (!$sales_account): ?><option value="">Choose an account</option><?php endif; ?>
                                     <?php foreach($accounts as $ac): ?>
-                                        <option value="<?php echo $ac['id'] ?>"><?php echo htmlspecialchars($ac['name']) ?></option>
+                                        <option value="<?php echo $ac['id'] ?>"<?php echo (int)$ac['id'] === $sales_account ? ' selected' : '' ?>><?php echo htmlspecialchars($ac['name']) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
