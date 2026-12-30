@@ -75,6 +75,10 @@ class FiscalizationService
     {
         $t = $this->tenantId();
         $id = \App\Support\Input::int($_POST['id'] ?? 0);
+        if (($_POST['source_type'] ?? '') === 'sign') {   // an issued invoice with no record yet: the id is the invoice's
+            $d = $this->fiscal()->signInvoice($t, $id);
+            return $d ? $this->outcome($d) : self::reply(false, 'There is nothing to sign for this invoice.');
+        }
         $q = $this->conn->prepare('SELECT status FROM fiscal_documents WHERE id = ? AND tenant_id = ?');
         $q->bind_param('ii', $id, $t);
         $q->execute();

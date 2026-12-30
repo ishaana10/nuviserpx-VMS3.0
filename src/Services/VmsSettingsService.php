@@ -66,6 +66,9 @@ final class VmsSettingsService
         if ($problem = VsdcClient::urlProblem($url)) {
             return $problem;
         }
+        if (str_contains((string)parse_url($url, PHP_URL_HOST), 'sandbox') !== ($env === 'sandbox')) {
+            return 'The V-SDC address does not match the environment chosen.';
+        }
         $password = (string)($in['pfx_password'] ?? '');
         $pac = trim((string)($in['pac'] ?? ''));
         if ($pac !== '' && !preg_match('/^[A-Za-z0-9]{1,32}$/', $pac)) {
@@ -110,10 +113,25 @@ final class VmsSettingsService
         if ($enabled && ($pfxEnc === '' || $pacEnc === '')) {
             return 'Upload the certificate and enter the PAC before switching fiscal signing on.';
         }
-        $s = $this->conn->prepare('REPLACE INTO vms_settings (tenant_id, enabled, environment, vsdc_url, pfx_enc, pfx_password_enc, pac_enc, cert_subject, cert_expires_at, ca_pem, pos_number)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        // Updated in place so the tax labels already read are kept. enabled_at is when signing was (last) switched on.
+        $newEnv = ($cur['environment'] ?? $env) !== $env ? 1 : 0;
+        $startsNow = $enabled && empty($cur['enabled']) ? 1 : 0;
+        $s = $this->conn->prepare('INSERT INTO vms_settings (tenant_id, enabled, environment, vsdc_url, pfx_enc, pfx_password_enc, pac_enc, cert_subject, cert_expires_at, ca_pem, pos_number)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), environment = VALUES(environment), vsdc_url = VALUES(vsdc_url), pfx_enc = VALUES(pfx_enc),
+                pfx_password_enc = VALUES(pfx_password_enc), pac_enc = VALUES(pac_enc), cert_subject = VALUES(cert_subject),
+                cert_expires_at = VALUES(cert_expires_at), ca_pem = VALUES(ca_pem), pos_number = VALUES(pos_number)');
         $s->bind_param('iisssssssss', $tenantId, $enabled, $env, $url, $pfxEnc, $passEnc, $pacEnc, $subject, $expires, $ca, $pos);
-        return $s->execute() ? null : 'The settings could not be saved.';
+        if (!$s->execute()) {
+            return 'The settings could not be saved.';
+        }
+        if ($startsNow) {
+            $this->conn->query('UPDATE vms_settings SET enabled_at = NOW() WHERE tenant_id = ' . $tenantId);
+        }
+        if ($newEnv) {
+            $this->conn->query('UPDATE vms_settings SET tax_rates_json = NULL, tax_rates_at = NULL WHERE tenant_id = ' . $tenantId);
+        }
+        return null;
     }
 
     /** A client for this company, or an explanation of what is missing. */

@@ -147,6 +147,14 @@ $view_order_id   = $_GET['order_id'] ?? null;
       <?php
         else:
           $inv = $inv_qry->fetch_assoc();
+          $fsvc = \App\Support\Features::vms() ? new \App\Services\FiscalisationService($conn) : null;
+          if ($fsvc && ($fsvc->enabled((int)$portal_tenant_id) || $fsvc->documents((int)$portal_tenant_id, 'invoice', (int)$inv['id']))):
+              $fiscalUrl = 'view_invoice.php?id=' . (int)$inv['id'];
+      ?>
+        <div class="alert alert-info"><a href="<?php echo $fiscalUrl ?>">Open invoice #<?php echo htmlspecialchars($inv['invoice_no']) ?></a></div>
+        <script>location.replace(<?php echo json_encode($fiscalUrl) ?>);</script>
+      <?php
+          else:
           $items = $conn->query("SELECT * FROM `invoice_items` WHERE invoice_id = '{$inv['id']}' ORDER BY id ASC");
           $payments = $conn->query("SELECT pa.amount as allocated_amount, p.payment_no, p.payment_date, p.method FROM `payment_allocations` pa INNER JOIN `payment_list` p ON p.id = pa.payment_id WHERE pa.invoice_id = '{$inv['id']}' ORDER BY p.payment_date DESC");
 
@@ -351,6 +359,7 @@ $view_order_id   = $_GET['order_id'] ?? null;
             </div>
           </div>
         </div>
+      <?php endif; ?>
       <?php endif; ?>
 
       <?php else: ?>

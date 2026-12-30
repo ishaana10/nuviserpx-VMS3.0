@@ -405,7 +405,7 @@ class InvoiceService
                 $paid->execute();
             }
             // Signed after the invoice is saved: a failure leaves it saved, unsigned and not printable until retried.
-            if ($status !== 'draft' && ($signed = $this->fiscal()->signInvoice((int)$tenant_id, (int)$invoice_id))) {
+            if ($status !== 'draft' && ($signed = $this->fiscal()->signInvoice((int)$tenant_id, (int)$invoice_id, empty($id) || ($cur['status'] ?? '') === 'draft'))) {
                 $resp['fiscal'] = ['status' => $signed['status'], 'number' => $signed['sdc_invoice_number']];
                 $resp['msg'] .= $signed['status'] === 'signed' ? " Signed by FRCS: {$signed['sdc_invoice_number']}." : ' Not yet signed by FRCS: ' . $signed['error_message'];
             }

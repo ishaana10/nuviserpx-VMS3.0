@@ -172,3 +172,5 @@ Code-only rollback is safe in most cases because migrations only add things. Res
 - **Ready-made roles:** every new company gets Accountant, Company Administrator, Employee, HR Manager, Manager, Purchasing Officer, Read Only, Sales Officer and Warehouse Officer. Existing companies get them the first time their Roles or Add User page is opened. New users start as Read Only. The company's own administrator edits them from there.
 - **Invoice and receipt look:** Settings > Invoice Templates (colours, font, footer notes) feeds the invoice, receipt and PDF output.
 - **FRCS VMS** is off unless `.env` has `VMS_ENABLED=1` (use the FRCS sandbox until accreditation). Each company then sets its certificate and PAC under Settings > FRCS VMS. With it on, add this cron line so unsigned invoices are retried: `*/5 * * * * php /path/to/nuviserpx/cron/fiscal_retry.php >> /var/log/erpx_fiscal.log 2>&1`
+
+**VMS prerequisites:** the PHP `gd` extension (without it the receipt QR code is left off the PDF) and `APP_KEY` set in the environment (it encrypts the stored certificate, password and PAC).

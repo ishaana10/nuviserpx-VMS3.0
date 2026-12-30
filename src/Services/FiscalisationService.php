@@ -25,6 +25,8 @@ final class FiscalisationService
     /** Test hook: replaces the network. */
     public static $transport = null;
 
+    private bool $ratesTried = false;
+
     public function __construct(private readonly mysqli $conn, private readonly int $userId = 0, private readonly string $cashier = '') {}
 
     public function enabled(int $tenantId): bool
@@ -97,13 +99,31 @@ final class FiscalisationService
                 return 'This is waiting for FRCS to sign it, so it cannot be printed or emailed yet.';
             }
         }
-        return null;
+        // An issued invoice with no signature at all (API payment, an interrupted save) is held too.
+        if (!$enabled || $sourceType !== 'invoice' || !($inv = $this->invoice($tenantId, $sourceId))) {
+            return null;
+        }
+        if ($inv['status'] === 'draft') {
+            return 'A draft is not a fiscal invoice. Issue it before printing or emailing.';
+        }
+        $orig = $this->find($tenantId, 'invoice', $sourceId, 'normal', 'sale');
+        if ($inv['status'] === 'cancelled' || ($orig && $orig['status'] === 'signed') || $this->beforeGoLive($tenantId, $inv)) {
+            return null;
+        }
+        return 'This is waiting for FRCS to sign it, so it cannot be printed or emailed yet.';
+    }
+
+    /** Raised before signing was switched on: it was never a fiscal invoice and is not signed later. */
+    private function beforeGoLive(int $tenantId, array $inv): bool
+    {
+        $at = (string)((new VmsSettingsService($this->conn))->get($tenantId)['enabled_at'] ?? '');
+        return $at !== '' && (string)($inv['date_created'] ?? '') < $at;
     }
 
     /* ---------------------------------------------------------------- signing */
 
     /** Sign an issued invoice (a normal sale). Returns the fiscal record, or null when there is nothing to sign. */
-    public function signInvoice(int $tenantId, int $invoiceId): ?array
+    public function signInvoice(int $tenantId, int $invoiceId, bool $issuing = false): ?array
     {
         $existing = $this->find($tenantId, 'invoice', $invoiceId, 'normal', 'sale');
         if ($existing && $existing['status'] === 'signed') {
@@ -113,7 +133,7 @@ final class FiscalisationService
             return null;
         }
         $inv = $this->invoice($tenantId, $invoiceId);
-        if (!$inv || in_array($inv['status'], ['draft', 'cancelled'], true)) {
+        if (!$inv || in_array($inv['status'], ['draft', 'cancelled'], true) || (!$existing && !$issuing && $this->beforeGoLive($tenantId, $inv))) {
             return null;
         }
         return $this->sign($tenantId, 'invoice', $invoiceId, 'normal', 'sale', 0, fn () => $this->invoiceRequest($tenantId, $inv));
@@ -161,7 +181,13 @@ final class FiscalisationService
             return $existing;
         }
         if (!$this->enabled($tenantId)) {
-            return null;
+            $q = $this->conn->query('SELECT document_id FROM credit_notes WHERE id = ' . $noteId . ' AND tenant_id = ' . $tenantId . " AND note_type = 'credit' AND status = 'issued'");
+            $sold = $this->find($tenantId, 'invoice', (int)($q ? ($q->fetch_row()[0] ?? 0) : 0), 'normal', 'sale');
+            if (!$sold || $sold['status'] !== 'signed') {
+                return null;
+            }
+            $doc = $existing ?: $this->open($tenantId, 'credit_note', $noteId, 'normal', 'refund', 0);
+            return $doc ? $this->record((int)$doc['id'], 'failed', 'Fiscal signing was off when this credit note was raised.') : null;
         }
         $s = $this->conn->prepare("SELECT * FROM credit_notes WHERE id = ? AND tenant_id = ? AND note_type = 'credit' AND status = 'issued'");
         $s->bind_param('ii', $noteId, $tenantId);
@@ -180,7 +206,7 @@ final class FiscalisationService
         $s->bind_param('ii', $documentId, $tenantId);
         $s->execute();
         $d = $s->get_result()->fetch_assoc();
-        if (!$d || in_array($d['status'], ['signed', 'void'], true) || !$this->enabled($tenantId)) {
+        if (!$d || in_array($d['status'], ['signed', 'void'], true) || ($d['status'] !== 'pending' && !$this->enabled($tenantId))) {
             return $d ?: null;
         }
         $id = (int)$d['source_id'];
@@ -213,8 +239,20 @@ final class FiscalisationService
         if (!$this->enabled($tenantId)) {
             return $out;
         }
-        $q = $this->conn->query('SELECT id FROM fiscal_documents WHERE tenant_id = ' . $tenantId . " AND status IN ('failed','pending') ORDER BY id LIMIT " . $limit);
-        foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $r) {
+        $q = $this->conn->query('SELECT id FROM fiscal_documents WHERE tenant_id = ' . $tenantId . " AND status IN ('failed','pending') ORDER BY last_tried_at, id LIMIT " . $limit);
+        $retry = $q ? $q->fetch_all(MYSQLI_ASSOC) : [];
+        // Issued invoices that never got as far as a record.
+        $s = $this->conn->prepare("SELECT i.id FROM invoice_list i JOIN vms_settings v ON v.tenant_id = i.tenant_id
+            WHERE i.tenant_id = ? AND i.status NOT IN ('draft','cancelled') AND i.date_created >= v.enabled_at
+              AND NOT EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.tenant_id = i.tenant_id AND f.source_type = 'invoice' AND f.source_id = i.id)
+            ORDER BY i.id LIMIT ?");
+        $s->bind_param('ii', $tenantId, $limit);
+        $s->execute();
+        foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+            $d = $this->signInvoice($tenantId, (int)$r['id']);
+            $out[($d['status'] ?? '') === 'signed' ? 'signed' : 'left']++;
+        }
+        foreach ($retry as $r) {
             $d = $this->retry($tenantId, (int)$r['id']);
             $out[($d['status'] ?? '') === 'signed' ? 'signed' : 'left']++;
         }
@@ -232,19 +270,18 @@ final class FiscalisationService
             return $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
         }
         try {
-            $doc = $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
-            if (!$doc) {
-                $rid = bin2hex(random_bytes(16));
-                $uid = $this->userId ?: null;
-                $s = $this->conn->prepare('INSERT INTO fiscal_documents (tenant_id, source_type, source_id, invoice_type, transaction_type, copy_no, request_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-                $s->bind_param('isissisi', $tenantId, $type, $id, $invoiceType, $txType, $copyNo, $rid, $uid);
-                $s->execute();
-                $doc = $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
-            }
+            $this->ratesTried = false;
+            $doc = $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo)
+                ?? $this->open($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
             if (!$doc || in_array($doc['status'], ['signed', 'void'], true)) {
                 return $doc;
             }
             $docId = (int)$doc['id'];
+            $this->conn->query('UPDATE fiscal_documents SET last_tried_at = NOW() WHERE id = ' . $docId);
+            $env = (string)((new VmsSettingsService($this->conn))->get($tenantId)['environment'] ?? '');
+            if ($doc['status'] === 'pending' && $doc['environment'] !== '' && $doc['environment'] !== $env) {
+                return $this->record($docId, 'pending', "This was sent to the FRCS {$doc['environment']} environment. Switch back to it to find out what happened.");
+            }
             $client = (new VmsSettingsService($this->conn))->client($tenantId, self::$transport);
             if (is_string($client)) {
                 return $this->record($docId, $doc['status'], $client);
@@ -258,6 +295,12 @@ final class FiscalisationService
                 if (!empty($found['data']['invoiceNumber'])) {
                     return $this->succeed($docId, $found['data']);
                 }
+                if (!empty($found['data'])) {
+                    return $this->record($docId, 'pending', 'FRCS answered the lookup without an invoice number.');
+                }
+                if (!$this->enabled($tenantId)) {
+                    return $this->record($docId, 'failed', 'FRCS has no record of this request.');
+                }
                 $body = json_decode((string)$doc['request_json'], true);   // the very same request goes again
             } else {
                 $body = $build();
@@ -266,8 +309,8 @@ final class FiscalisationService
                 return $this->record($docId, 'failed', is_string($body) ? $body : 'The request could not be built.');
             }
             $json = (string)json_encode($body, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-            $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'pending', request_json = ?, attempts = attempts + 1, error_message = NULL WHERE id = ?");
-            $s->bind_param('si', $json, $docId);
+            $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'pending', request_json = ?, environment = ?, attempts = attempts + 1, error_message = NULL WHERE id = ?");
+            $s->bind_param('ssi', $json, $env, $docId);
             if (!$s->execute()) {
                 return $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
             }
@@ -282,6 +325,16 @@ final class FiscalisationService
         } finally {
             $this->conn->query("SELECT RELEASE_LOCK('{$lock}')");
         }
+    }
+
+    private function open(int $tenantId, string $type, int $id, string $invoiceType, string $txType, int $copyNo): ?array
+    {
+        $rid = bin2hex(random_bytes(16));
+        $uid = $this->userId ?: null;
+        $s = $this->conn->prepare('INSERT INTO fiscal_documents (tenant_id, source_type, source_id, invoice_type, transaction_type, copy_no, request_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $s->bind_param('isissisi', $tenantId, $type, $id, $invoiceType, $txType, $copyNo, $rid, $uid);
+        $s->execute();
+        return $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
     }
 
     private function record(int $docId, string $status, string $message): ?array
@@ -429,7 +482,7 @@ final class FiscalisationService
         $rateFx = !empty($inv['currency']) ? (float)$inv['fx_rate'] : 1.0;
         $docTotal = !empty($inv['currency']) ? (float)$inv['total_fc'] : (float)$inv['total'];
         $discount = $rateFx > 0 ? (float)$inv['discount'] / $rateFx : 0.0;
-        if ($lines && abs(array_sum(array_column($lines, 'gross')) - $discount - $docTotal) > (!empty($inv['currency']) ? 0.05 : 0.02)) {
+        if ($lines && abs(array_sum(array_column($lines, 'gross')) - $discount - $docTotal) > max(!empty($inv['currency']) ? 0.05 : 0.02, 0.006 * count($lines))) {
             return 'The invoice total does not match its lines, so it cannot be signed.';
         }
         // invoice_list.total is in the company currency even when the lines are in another one.
@@ -558,13 +611,17 @@ final class FiscalisationService
     {
         $known = $this->taxRates($tenantId);
         $at = strtotime((string)((new VmsSettingsService($this->conn))->get($tenantId)['tax_rates_at'] ?? '')) ?: 0;
-        if (!$known || $at < time() - 6 * 3600) {
+        if (!$this->ratesTried && (!$known || $at < time() - 6 * 3600)) {
+            $this->ratesTried = true;
             // A failed refresh keeps the rates already held.
             $why = $this->refreshTaxRates($tenantId);
             if ($why !== null && !$known) {
                 return ['error' => 'The FRCS tax labels could not be read: ' . $why];
             }
             $known = $this->taxRates($tenantId);
+        }
+        if (!$known) {
+            return ['error' => 'The FRCS tax labels could not be read.'];
         }
         $pct = number_format($rate, 2);
         if ($chosen !== '') {
@@ -589,7 +646,7 @@ final class FiscalisationService
             }
             return $labelled[0];
         }
-        if ($at < time() - 60 && !array_filter($known, fn ($l) => abs($l['rate'] - $rate) < 0.005) && $this->refreshTaxRates($tenantId) === null) {
+        if (!$this->ratesTried && $at < time() - 60 && !array_filter($known, fn ($l) => abs($l['rate'] - $rate) < 0.005) && $this->refreshTaxRates($tenantId) === null) {
             $known = $this->taxRates($tenantId);   // a rate FRCS has introduced since the last read
         }
         $match = array_keys(array_filter($known, fn ($l) => $l['type'] === 0 && abs($l['rate'] - $rate) < 0.005));

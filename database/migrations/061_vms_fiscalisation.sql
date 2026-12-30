@@ -48,3 +48,8 @@ ALTER TABLE `tax_codes` ADD COLUMN IF NOT EXISTS `fiscal_label` varchar(10) DEFA
 ALTER TABLE `vms_settings` ADD COLUMN IF NOT EXISTS `pos_number` varchar(60) NOT NULL DEFAULT '';
 ALTER TABLE `invoice_items` ADD COLUMN IF NOT EXISTS `tax_label` varchar(10) DEFAULT NULL;
 ALTER TABLE `invoice_list` ADD COLUMN IF NOT EXISTS `fiscal_payment_type` varchar(10) DEFAULT NULL;
+
+-- When signing was switched on (earlier invoices are not signed), where each record was sent, and when it was last tried.
+ALTER TABLE `vms_settings` ADD COLUMN IF NOT EXISTS `enabled_at` datetime DEFAULT NULL;
+ALTER TABLE `fiscal_documents` ADD COLUMN IF NOT EXISTS `environment` varchar(12) NOT NULL DEFAULT '';
+ALTER TABLE `fiscal_documents` ADD COLUMN IF NOT EXISTS `last_tried_at` datetime DEFAULT NULL;

@@ -116,6 +116,9 @@ if ($method === 'POST') {
         if (!empty($fcRow['currency'])) {
             api_respond(422, ['status' => 'failed', 'message' => 'This invoice is in ' . $fcRow['currency'] . '. Record the receipt in the application so the exchange difference is booked.']);
         }
+        if (($inv['status'] ?? '') === 'draft' && (new \App\Services\FiscalisationService($conn))->enabled((int)$api_tenant_id)) {
+            api_respond(409, ['status' => 'failed', 'message' => 'Issue the draft before recording a payment.']);
+        }
         $amount = isset($input['amount']) ? (float)$input['amount'] : (float)$inv['balance'];
         if ($amount <= 0) api_respond(400, ['status' => 'failed', 'message' => 'Payment amount must be greater than zero.']);
         $amount = min($amount, (float)$inv['balance']);
@@ -196,6 +199,12 @@ if ($method === 'POST') {
     }
     $ext_sql = $ext_ref !== null ? "'" . $conn->real_escape_string($ext_ref) . "'" : 'NULL';
 
+    // A request that names no tax but has taxed lines would be signed as untaxed.
+    if (!isset($input['tax_amount']) && (new \App\Services\FiscalisationService($conn))->enabled((int)$api_tenant_id)
+        && array_filter((array)($input['items'] ?? []), fn ($it) => (float)($it['tax_rate'] ?? 0) > 0)) {
+        api_respond(400, ['status' => 'failed', 'message' => 'tax_amount is required when lines carry tax and fiscal signing is on.']);
+    }
+
     // Verify party belongs to this tenant
     $party_q = $conn->query("SELECT id, name, email FROM `party_list` WHERE id = '{$party_id}' AND tenant_id = '{$api_tenant_id}'");
     if (!$party_q || $party_q->num_rows === 0) {
@@ -248,7 +257,7 @@ if ($method === 'POST') {
         'invoice_date' => $invoice_date, 'due_date' => $due_date,
     ]);
 
-    $fiscal = $new_status === 'draft' ? null : (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, $inv_id);
+    $fiscal = $new_status === 'draft' ? null : (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, $inv_id, true);
 
     api_respond(201, ($fiscal ? ['fiscal' => ['status' => $fiscal['status'], 'number' => $fiscal['sdc_invoice_number'], 'error' => $fiscal['error_message']]] : []) + [
         'status' => 'success',
@@ -297,8 +306,11 @@ if ($method === 'PUT' || $method === 'PATCH') {
     if ($conn->error) { \App\Support\Db::log($conn); api_respond(500, ['status' => 'failed', 'message' => 'Update failed.']); }
 
     $updated = inv_fetch($conn, $api_tenant_id, $id);
+    if (($updated['status'] ?? '') === 'cancelled') {
+        (new \App\Services\FiscalisationService($conn))->voidUnsigned((int)$api_tenant_id, 'invoice', (int)$id);
+    }
     if (($inv['status'] ?? '') === 'draft' && ($updated['status'] ?? '') !== 'draft') {
-        (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, (int)$id);
+        (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, (int)$id, true);
     }
 
     // Releasing a draft makes it visible to the customer: tell them once.
@@ -330,6 +342,7 @@ if ($method === 'DELETE') {
     if (!empty($inv['journal_id'])) {
         $conn->query("DELETE FROM `journal_entries` WHERE id = '" . (int)$inv['journal_id'] . "' AND tenant_id = '{$api_tenant_id}'");
     }
+    (new \App\Services\FiscalisationService($conn))->voidUnsigned((int)$api_tenant_id, 'invoice', (int)$id);
     $conn->query("DELETE FROM `invoice_list` WHERE id = '{$id}' AND tenant_id = '{$api_tenant_id}'");
 
     api_emit(IntegrationEvents::INVOICE_DELETED, ['invoice_id' => $id, 'invoice_no' => $inv['invoice_no']]);

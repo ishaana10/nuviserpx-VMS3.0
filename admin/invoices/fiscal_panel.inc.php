@@ -13,13 +13,18 @@ foreach ($fq ? $fq->fetch_all(MYSQLI_ASSOC) : [] as $fn) {
     $fsets[] = ['credit_note', (int)$fn['id'], $fsvc->documents($fiscalTenant, 'credit_note', (int)$fn['id'])];
 }
 $fsets = array_filter($fsets, static fn ($s) => $s[2]);
-if (!$fsets) {
+$funsigned = !empty($fiscalStaff) && !$fsvc->documents($fiscalTenant, 'invoice', $fiscalInvoiceId)
+    && $fsvc->enabled($fiscalTenant) && $fsvc->outputProblem($fiscalTenant, 'invoice', $fiscalInvoiceId) !== null;
+if (!$fsets && !$funsigned) {
     return;
 }
 $fcan = !empty($fiscalStaff) && $_settings->can_access('invoices_edit');
 $fon = $fcan && $fsvc->enabled($fiscalTenant);
 ?>
 <div class="nv-fiscal border-top pt-3 mt-4 text-center">
+<?php if ($funsigned && $fcan): ?>
+    <button type="button" class="btn btn-sm btn-primary nv-fiscal-act no-print" data-f="retry_fiscal_document" data-id="<?= (int)$fiscalInvoiceId ?>" data-type="sign">Sign with FRCS now</button>
+<?php endif; ?>
 <?php foreach ($fsets as [$ftype, $fsource, $fdocs]):
     $fsigned = false; ?>
     <?php foreach ($fdocs as $fd):
