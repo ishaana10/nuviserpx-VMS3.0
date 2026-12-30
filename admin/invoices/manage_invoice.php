@@ -308,10 +308,30 @@ while($ac = $accounts_qry->fetch_assoc()){
                 <div class="col-md-3 form-group mb-0">
                     <label for="fiscal_payment_type" class="form-label-custom">How it is paid (FRCS)</label>
                     <select name="fiscal_payment_type" id="fiscal_payment_type" class="form-control form-control-modern">
-                        <?php foreach(['other' => 'On account / other', 'cash' => 'Cash', 'card' => 'Card', 'check' => 'Cheque', 'wire' => 'Bank transfer', 'voucher' => 'Voucher', 'mobile' => 'Mobile money'] as $k => $v): ?>
+                        <?php $pay_types = ['other' => 'On account / other', 'cash' => 'Cash', 'card' => 'Card', 'check' => 'Cheque', 'wire' => 'Bank transfer', 'voucher' => 'Voucher', 'mobile' => 'Mobile money']; ?>
+                        <?php foreach($pay_types + ['split' => 'Split payment (several methods)'] as $k => $v): ?>
                         <option value="<?= $k ?>" <?= ($fiscal_payment_type ?? 'other') === $k ? 'selected' : '' ?>><?= $v ?></option>
                         <?php endforeach; ?>
                     </select>
+                </div>
+                <div class="col-md-6 form-group mb-0 d-none" id="split_box">
+                    <label class="form-label-custom">Split payment</label>
+                    <div id="split_rows">
+                        <?php $split_saved = \App\Support\SplitPayment::stored($fiscal_payments ?? '');
+                        foreach (array_pad($split_saved, 2, ['type' => '', 'amount' => '']) as $sp): ?>
+                        <div class="d-flex mb-1 split-row">
+                            <select name="payment_split_type[]" class="form-control form-control-modern mr-2" aria-label="Payment method">
+                                <?php foreach($pay_types as $k => $v): ?>
+                                <option value="<?= $k ?>" <?= ($sp['type'] ?: 'cash') === $k ? 'selected' : '' ?>><?= $v ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <input type="number" step="0.01" min="0" name="payment_split_amount[]" class="form-control form-control-modern text-right split-amount" placeholder="Amount" aria-label="Amount" value="<?= $sp['amount'] === '' ? '' : number_format((float)$sp['amount'], 2, '.', '') ?>">
+                            <button type="button" class="btn btn-xs btn-outline-danger ml-2 split-remove" title="Remove"><i class="fas fa-trash"></i></button>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <button type="button" class="btn btn-xs btn-link p-0 font-weight-bold" id="split_add"><i class="fas fa-plus mr-1"></i> Add payment method</button>
+                    <small class="text-muted ml-2" id="split_left"></small>
                 </div>
             </div>
             <?php endif; ?>
@@ -328,6 +348,16 @@ while($ac = $accounts_qry->fetch_assoc()){
                     </button>
                 </div>
             </div>
+
+            <div class="input-group mb-2" style="max-width: 34rem;">
+                <input type="text" id="nv_scan" class="form-control form-control-modern" list="nv_scan_list" autocomplete="off" aria-label="Scan barcode or type item name" placeholder="Scan barcode or type item name, then press Enter">
+                <div class="input-group-append">
+                    <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" id="nv_scan_add"><i class="fas fa-barcode mr-1"></i> Add item</button>
+                </div>
+            </div>
+            <datalist id="nv_scan_list">
+                <?php foreach($products as $pr): ?><option value="<?php echo htmlspecialchars($pr['name']) ?>"></option><?php endforeach; ?>
+            </datalist>
 
             <div class="table-responsive mb-3">
                 <table class="table table-bordered items-table" id="items-table">
@@ -355,7 +385,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                                     <option value=""></option>
                                     <option value="__new_item__" class="font-weight-bold text-primary">+ Create new item...</option>
                                     <?php foreach($products as $pid => $pr): ?>
-                                        <option value="<?php echo $pid ?>" <?php echo (isset($item['product_id']) && $item['product_id'] == $pid) ? 'selected' : '' ?> data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>">
+                                        <option value="<?php echo $pid ?>" <?php echo (isset($item['product_id']) && $item['product_id'] == $pid) ? 'selected' : '' ?> data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
                                             <?php echo htmlspecialchars($pr['name']) ?>
                                         </option>
                                     <?php endforeach; ?>
@@ -380,7 +410,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                                     <option value=""></option>
                                     <option value="__new_item__" class="font-weight-bold text-primary">+ Create new item...</option>
                                     <?php foreach($products as $pid => $pr): ?>
-                                        <option value="<?php echo $pid ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>">
+                                        <option value="<?php echo $pid ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
                                             <?php echo htmlspecialchars($pr['name']) ?>
                                         </option>
                                     <?php endforeach; ?>
@@ -484,24 +514,49 @@ while($ac = $accounts_qry->fetch_assoc()){
             </div>
             <div class="modal-body">
                 <p class="h4 font-weight-bold text-center">Total<?php echo $_settings->currency_tag() ?>: <span id="cash_total"></span></p>
-                <div class="form-group mb-2">
-                    <label class="form-label-custom" for="cash_method">Paid by</label>
-                    <select id="cash_method" class="form-control form-control-modern">
-                        <option value="cash">Cash</option>
-                        <option value="card">Credit / Debit Card</option>
-                        <option value="bank_transfer">Bank Transfer / Direct Deposit</option>
-                        <option value="cheque">Cheque</option>
-                        <option value="mobile_money">Mobile Money</option>
-                    </select>
+                <div id="cash_rows">
+                    <div class="cash-row border rounded p-2 mb-2">
+                        <div class="form-group mb-2">
+                            <label class="form-label-custom">Paid by</label>
+                            <select class="form-control form-control-modern cash-method" aria-label="Paid by">
+                                <option value="cash">Cash</option>
+                                <option value="card">Credit / Debit Card</option>
+                                <option value="bank_transfer">Bank Transfer / Direct Deposit</option>
+                                <option value="cheque">Cheque</option>
+                                <option value="mobile_money">Mobile Money</option>
+                            </select>
+                        </div>
+                        <div class="form-group mb-2">
+                            <label class="form-label-custom">Into bank / cash account</label>
+                            <select class="form-control form-control-modern cash-account" aria-label="Into bank / cash account">
+                                <option value="">Default Cash Account</option>
+                                <?php foreach ($accounts as $ac): if ($ac['type'] !== 'Bank') continue; ?>
+                                <option value="<?php echo (int)$ac['id'] ?>"><?php echo htmlspecialchars($ac['name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="d-flex align-items-end">
+                            <div class="flex-fill">
+                                <label class="form-label-custom">Amount</label>
+                                <input type="number" step="0.01" min="0" class="form-control form-control-modern text-right cash-amount" aria-label="Amount">
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-danger ml-2 cash-remove d-none" title="Remove"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
                 </div>
-                <div class="form-group mb-2">
-                    <label class="form-label-custom" for="cash_account_id">Into bank / cash account</label>
-                    <select id="cash_account_id" class="form-control form-control-modern">
-                        <option value="">Default Cash Account</option>
-                        <?php foreach ($accounts as $ac): if ($ac['type'] !== 'Bank') continue; ?>
-                        <option value="<?php echo (int)$ac['id'] ?>"><?php echo htmlspecialchars($ac['name']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                <div class="d-flex justify-content-between mb-2">
+                    <button type="button" class="btn btn-xs btn-link p-0 font-weight-bold" id="cash_add"><i class="fas fa-plus mr-1"></i> Add payment method</button>
+                    <small class="text-muted" id="cash_left"></small>
+                </div>
+                <div class="form-row mb-2" id="cash_change_box">
+                    <div class="col-7">
+                        <label class="form-label-custom" for="cash_tendered">Cash received (optional)</label>
+                        <input type="number" step="0.01" min="0" id="cash_tendered" class="form-control form-control-modern text-right">
+                    </div>
+                    <div class="col-5">
+                        <span class="form-label-custom d-block">Change</span>
+                        <span class="h5 font-weight-bold" id="cash_change">0.00</span>
+                    </div>
                 </div>
                 <div class="form-group mb-2">
                     <label class="form-label-custom" for="cash_reference">Reference (optional)</label>
@@ -585,6 +640,11 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <label class="form-label-custom">Name</label>
                             <input type="text" name="name" id="item_modal_name" class="form-control form-control-modern" placeholder="e.g. Consulting Fee / Product A" required>
                         </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label-custom" for="item_modal_barcode">Barcode (GTIN)</label>
+                        <input type="text" name="barcode" id="item_modal_barcode" class="form-control form-control-modern" inputmode="numeric" maxlength="14" pattern="[0-9]{8,14}" placeholder="Optional: 8 to 14 digits, scan or type">
                     </div>
 
                     <!-- Checkboxes -->
@@ -682,7 +742,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <td class="text-right text-success font-weight-bold">$<?php echo number_format($pr['selling_price'], 2) ?></td>
                             <td><small class="text-muted"><?php echo htmlspecialchars($pr['description'] ?: 'N/A') ?></small></td>
                             <td class="text-center">
-                                <button type="button" class="btn btn-xs btn-primary edit_item_btn" data-id="<?php echo $pid ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-name="<?php echo htmlspecialchars($pr['name']) ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>">
+                                <button type="button" class="btn btn-xs btn-primary edit_item_btn" data-id="<?php echo $pid ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-name="<?php echo htmlspecialchars($pr['name']) ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
                                     <i class="fas fa-edit"></i> Edit
                                 </button>
                             </td>
@@ -899,6 +959,7 @@ while($ac = $accounts_qry->fetch_assoc()){
             $('#item_modal_name').val(name);
             $('#item_modal_price').val(price);
             $('#item_modal_desc').val(desc);
+            $('#item_modal_barcode').val($(this).attr('data-barcode') || '');
 
             $('#modal_manage_items').modal('hide');
             $('#modal_quick_product').modal('show');
@@ -1008,6 +1069,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                         var new_price = parseFloat($('#item_modal_price').val() || 0).toFixed(2);
                         var new_desc = $('#item_modal_desc').val();
                         var new_code = $('#item_modal_code').val();
+                        var new_barcode = $.trim($('#item_modal_barcode').val());
 
                         if (new_id) {
                             // Update or append to option in all selects
@@ -1015,9 +1077,9 @@ while($ac = $accounts_qry->fetch_assoc()){
                                 var sel = $(this);
                                 if (sel.find('option[value="' + new_id + '"]').length > 0) {
                                     var opt = sel.find('option[value="' + new_id + '"]');
-                                    opt.text(new_name).attr('data-price', new_price).attr('data-desc', new_desc);
+                                    opt.text(new_name).attr('data-price', new_price).attr('data-desc', new_desc).attr('data-barcode', new_barcode);
                                 } else {
-                                    sel.append('<option value="' + new_id + '" data-price="' + new_price + '" data-desc="' + new_desc + '" data-code="' + new_code + '">' + new_name + '</option>');
+                                    sel.append('<option value="' + new_id + '" data-price="' + new_price + '" data-desc="' + new_desc + '" data-code="' + new_code + '" data-barcode="' + new_barcode + '">' + new_name + '</option>');
                                 }
                             });
 
@@ -1036,6 +1098,73 @@ while($ac = $accounts_qry->fetch_assoc()){
                 }
             });
         });
+
+        // Split payment on the invoice: rows are sent only when it is chosen.
+        function split_left(){
+            var on = $('#fiscal_payment_type').val() === 'split';
+            $('#split_box').toggleClass('d-none', !on).find('select, input').prop('disabled', !on);
+            var paid = 0;
+            $('#split_rows .split-amount').each(function(){ paid += Math.round((parseFloat(this.value) || 0) * 100); });
+            var left = Math.round((parseFloat($('#total').val()) || 0) * 100) - paid;
+            $('#split_left').text(on && left ? (left > 0 ? 'Still to pay: ' : 'Over by: ') + (Math.abs(left) / 100).toFixed(2) : '');
+        }
+        $('#split_add').on('click', function(){
+            var row = $('#split_rows .split-row').first().clone();
+            row.find('select').val('cash');
+            row.find('input').val('');
+            $('#split_rows').append(row);
+            split_left();
+        });
+        $(document).on('click', '.split-remove', function(){
+            if($('#split_rows .split-row').length > 2){ $(this).closest('.split-row').remove(); split_left(); }
+        });
+        $(document).on('input change', '#fiscal_payment_type, .split-amount, .calc-item, .calc-totals, #tax_type', split_left);
+        $(document).on('click', '.remove_row', split_left);
+        split_left();
+
+        // Scan a barcode, or type a code or name: the same item again adds one to its quantity.
+        function scan_find(term){
+            var opts = $('#items-table .product-select').first().find('option').filter(function(){ return /^\d+$/.test(this.value); });
+            var low = term.toLowerCase();
+            var tests = [
+                function(o){ return $(o).attr('data-barcode') === term; },
+                function(o){ return ($(o).attr('data-code') || '').toLowerCase() === low; },
+                function(o){ return $.trim($(o).text()).toLowerCase() === low; },
+                function(o){ return $.trim($(o).text()).toLowerCase().indexOf(low) !== -1; }
+            ];
+            for(var i = 0; i < tests.length; i++){
+                var hit = opts.filter(function(){ return tests[i](this); });
+                if(hit.length) return hit.length === 1 ? hit.val() : null;
+            }
+            return '';
+        }
+        function scan_add(){
+            var term = $.trim($('#nv_scan').val());
+            if(!term) return;
+            var id = scan_find(term);
+            if(!id){
+                alert_toast(id === null ? "More than one item matches. Type more of the name." : "No item matches " + $('<i>').text(term).html() + ".", 'warning');
+                $('#nv_scan').trigger('focus').trigger('select');
+                return;
+            }
+            var rows = $('#items-table tbody tr.item-row');
+            var same = rows.filter(function(){ return $(this).find('.product-select').val() === id; }).first();
+            if(same.length){
+                var qty = same.find('.qty');
+                qty.val((parseFloat(qty.val()) || 0) + 1).trigger('input').trigger('change');
+            } else {
+                var tr = rows.filter(function(){ return !$(this).find('.product-select').val() && !$.trim($(this).find('.item-name').val()); }).first();
+                if(!tr.length){
+                    $('#add_item_row').trigger('click');
+                    tr = $('#items-table tbody tr.item-row').last();
+                }
+                tr.find('.product-select').val(id).trigger('change');
+            }
+            split_left();
+            $('#nv_scan').val('').trigger('focus');
+        }
+        $('#nv_scan').on('keydown', function(e){ if(e.which === 13){ e.preventDefault(); scan_add(); } });
+        $('#nv_scan_add').on('click', scan_add);
 
         // Save as draft, or post (after a confirmation). The form is submitted with the chosen status.
         var nvPosting = false;
@@ -1072,8 +1201,48 @@ while($ac = $accounts_qry->fetch_assoc()){
             }
             if(!form.reportValidity()) return;
             $('#cash_total').text($('#total').val());
+            cash_reset();
             $('#modal_cash_sale').modal('show');
         });
+
+        // Paid by several methods: the first row holds the whole total until another is added.
+        function cents(v){ return Math.round((parseFloat(v) || 0) * 100); }
+        function cash_left(){
+            var paid = 0, cash = 0;
+            $('#cash_rows .cash-row').each(function(){
+                var c = cents($(this).find('.cash-amount').val());
+                paid += c;
+                if($(this).find('.cash-method').val() === 'cash') cash += c;
+            });
+            var left = cents($('#total').val()) - paid, several = $('#cash_rows .cash-row').length > 1;
+            $('#cash_left').text(left ? (left > 0 ? 'Still to pay: ' : 'Over by: ') + (Math.abs(left) / 100).toFixed(2) : '');
+            $('#cash_rows .cash-remove').toggleClass('d-none', !several);
+            $('#cash_change_box').toggle(cash > 0);
+            var given = cents($('#cash_tendered').val());
+            $('#cash_change').text(given ? (given >= cash ? ((given - cash) / 100).toFixed(2) : 'short ' + ((cash - given) / 100).toFixed(2)) : '0.00');
+            $('#btn_cash_confirm').prop('disabled', cashBusy || left !== 0);
+        }
+        function cash_reset(){
+            $('#cash_rows .cash-row').slice(1).remove();
+            $('#cash_rows .cash-amount').val($('#total').val());
+            $('#cash_tendered').val('');
+            cash_left();
+        }
+        $('#cash_add').on('click', function(){
+            if($('#cash_rows .cash-row').length >= <?php echo \App\Support\SplitPayment::MAX_ROWS ?>) return;
+            var row = $('#cash_rows .cash-row').first().clone();
+            var paid = 0;
+            $('#cash_rows .cash-amount').each(function(){ paid += cents(this.value); });
+            var left = cents($('#total').val()) - paid;
+            row.find('.cash-method').val('card');
+            row.find('.cash-account').val('');
+            row.find('.cash-amount').val(left > 0 ? (left / 100).toFixed(2) : '');
+            $('#cash_rows').append(row);
+            cash_left();
+        });
+        $(document).on('click', '.cash-remove', function(){ $(this).closest('.cash-row').remove(); cash_left(); });
+        $(document).on('input change', '#cash_rows .cash-amount, #cash_rows .cash-method, #cash_tendered', cash_left);
+        $('#item_modal_barcode').on('keydown', function(e){ if(e.which === 13){ e.preventDefault(); } });
         $('#btn_cash_confirm').on('click', function(){
             if(cashBusy) return;
             cashBusy = true;
@@ -1081,8 +1250,11 @@ while($ac = $accounts_qry->fetch_assoc()){
             $('#modal_cash_sale').modal('hide');
             var data = new FormData($('#invoice-form')[0]);
             data.set('cash_token', cashToken);
-            data.set('cash_method', $('#cash_method').val());
-            data.set('cash_account_id', $('#cash_account_id').val());
+            $('#cash_rows .cash-row').each(function(){
+                data.append('cash_methods[]', $(this).find('.cash-method').val());
+                data.append('cash_accounts[]', $(this).find('.cash-account').val());
+                data.append('cash_amounts[]', $(this).find('.cash-amount').val());
+            });
             data.set('cash_reference', $('#cash_reference').val());
             var again = function(){
                 cashBusy = false;

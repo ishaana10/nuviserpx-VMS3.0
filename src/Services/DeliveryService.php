@@ -626,7 +626,9 @@ class DeliveryService
         $post['tax_amount'] = round($tax, 2);
         $post['total'] = round($sub + $tax - $discount, 2);
 
-        $res = json_decode((new InvoiceService($this->conn, $this->settings))->saveInvoice($post), true);
+        $invoices = new InvoiceService($this->conn, $this->settings);
+        $invoices->fromOrderId = $orderId;
+        $res = json_decode($invoices->saveInvoice($post), true);
         if (($res['status'] ?? '') !== 'success' || empty($res['id'])) {
             return $this->fail((string)($res['msg'] ?? 'The invoice could not be created.'));
         }

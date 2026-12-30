@@ -635,6 +635,17 @@ class Master extends DBConnection
         return $this->container->make(\App\Services\FiscalizationService::class)->run_fiscal_queue();
     }
 
+    private function vmsAction(string $method)
+    {
+        return \App\Support\Features::vms() ? $this->container->make(\App\Services\FiscalizationService::class)->{$method}()
+            : json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
+    }
+
+    public function issue_fiscal_proforma() { return $this->vmsAction(__FUNCTION__); }
+    public function refund_fiscal_proforma() { return $this->vmsAction(__FUNCTION__); }
+    public function training_sale() { return $this->vmsAction(__FUNCTION__); }
+    public function training_refund() { return $this->vmsAction(__FUNCTION__); }
+
     public function issue_fiscal_copy()
     {
         if (!\App\Support\Features::vms()) {
@@ -1010,6 +1021,8 @@ class Master extends DBConnection
     {
         return $this->container->make(\App\Services\ExtrafieldService::class)->around('invoice', $_POST, fn () => $this->container->make(InvoiceService::class)->saveInvoice($_POST));
     }
+
+    public function import_sales() { return $this->container->make(\App\Services\SalesImportService::class)->upload($_FILES['csv'] ?? null, $_POST); }
 
     public function cash_sale()
     {
@@ -1786,8 +1799,9 @@ $allowed_actions = [
     'reject_payroll_remittance', 'pay_payroll_salaries', 'reverse_payroll_payment', 'remit_payroll_liability',
     'reverse_payroll_remittance', 'cancel_retro_pay', 'apply_retro_pay', 'save_tenant_vms_settings',
     'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy', 'run_fiscal_queue',
+    'issue_fiscal_proforma', 'refund_fiscal_proforma', 'training_sale', 'training_refund',
     'save_platform_invoice', 'record_platform_payment', 'void_platform_invoice',
-    'cash_sale',
+    'cash_sale', 'import_sales',
 ];
 
 if ($action === 'backup_db') {

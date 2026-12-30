@@ -23,7 +23,9 @@ if (!$fsets && !$funsigned) {
 $fcan = !empty($fiscalStaff) && $_settings->can_access('invoices_edit');
 $fon = $fcan && $fsvc->enabled($fiscalTenant);
 ?>
-<div class="nv-fiscal border-top pt-3 mt-4 text-center">
+<?php // Signed receipts print only from the PDF; a number from another system stays on the printed page.
+$fprinted = !array_filter($fsets, static fn (array $s): bool => (bool)array_filter($s[2], static fn (array $d): bool => $d['status'] === 'signed')); ?>
+<div class="nv-fiscal border-top pt-3 mt-4 text-center<?= $fprinted ? '' : ' no-print' ?>">
 <?php if ($funsigned && $fcan): ?>
     <button type="button" class="btn btn-sm btn-primary nv-fiscal-act no-print" data-f="retry_fiscal_document" data-id="<?= (int)$fiscalInvoiceId ?>" data-type="sign">Sign with FRCS now</button>
 <?php endif; ?>
@@ -31,11 +33,21 @@ $fon = $fcan && $fsvc->enabled($fiscalTenant);
     $fsigned = false; ?>
     <?php foreach ($fdocs as $fd):
         $fkind = ucfirst($fd['invoice_type']) . ' ' . $fd['transaction_type'] . ($ftype === 'credit_note' ? ' (credit note)' : '');
+        // Customers are not shown copies made for reprints.
+        if (empty($fiscalStaff) && $fd['invoice_type'] !== 'normal' && $fd['status'] !== 'external') {
+            continue;
+        }
         if ($fd['status'] === 'signed'):
             $fsigned = $fsigned || $fd['invoice_type'] === 'normal'; ?>
             <div class="d-inline-block align-top">
                 <p class="small mb-1 no-print"><span class="badge badge-success">Signed by FRCS</span> <?= htmlspecialchars($fkind) ?>: <b><?= htmlspecialchars((string)$fd['sdc_invoice_number']) ?></b></p>
+                <?php if (!empty($fiscalStaff)): ?>
                 <?= \App\Support\FiscalReceipt::html($fd) ?>
+                <?php else:
+                    // The customer gets the receipt itself in the PDF, which marks every reprint as a copy.
+                    $fp = \App\Support\FiscalReceipt::parts($fd); ?>
+                <p class="small">Your FRCS receipt is in the PDF.<?php if ($fp['url'] !== ''): ?> <a href="<?= htmlspecialchars($fp['url']) ?>" target="_blank" rel="noopener noreferrer">Verify this invoice with FRCS</a><?php endif; ?></p>
+                <?php endif; ?>
             </div>
         <?php elseif ($fd['status'] === 'external'): ?>
             <div class="mb-2">

@@ -122,6 +122,10 @@ $items = $conn->query("SELECT * FROM `sales_order_items` WHERE sales_order_id = 
         </table>
     </div>
 
+    <?php if (\App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->enabled((int)$proposal['tenant_id'])): ?>
+        <div class="text-center mb-3" style="font-size:2.6rem;font-weight:800;color:#000;line-height:1.15">THIS IS NOT A FISCAL INVOICE</div>
+    <?php endif; ?>
+
     <?php
     $accepted = in_array($proposal['status'], ['confirmed', 'converted_to_invoice'], true);
     $blocked = (!$existing_sig && !$accepted) ? \App\Services\QuotationService::acceptProblem($proposal, date('Y-m-d')) : null;

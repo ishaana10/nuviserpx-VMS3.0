@@ -74,7 +74,7 @@ if ($uq) {
             <tbody>
             <?php foreach ($unsigned as $d): $invId = $d['source_type'] === 'invoice' ? (int)$d['source_id'] : (int)$d['document_id']; ?>
                 <tr>
-                    <td><a href="./?page=invoices/view&id=<?= $invId ?>"><?= $h($d['invoice_no'] ?? $d['note_no'] ?? ('#' . $d['source_id'])) ?></a></td>
+                    <td><?php if ($d['source_type'] === 'sales_order'): ?><a href="./?page=sales_orders/view&id=<?= (int)$d['source_id'] ?>">Pro forma, order #<?= (int)$d['source_id'] ?></a><?php elseif ($d['source_type'] === 'training'): ?><a href="./?page=invoices/training">Training sale #<?= (int)$d['source_id'] ?></a><?php else: ?><a href="./?page=invoices/view&id=<?= $invId ?>"><?= $h($d['invoice_no'] ?? $d['note_no'] ?? ('#' . $d['source_id'])) ?></a><?php endif; ?></td>
                     <td><?= $h($d['invoice_type'] . ' ' . $d['transaction_type']) ?></td>
                     <td><span class="badge badge-<?= (int)$d['needs_action'] ? 'danger' : 'warning' ?>"><?= (int)$d['needs_action'] ? 'Needs attention' : 'Queued' ?></span></td>
                     <td><?= $h($d['error_message']) ?></td>

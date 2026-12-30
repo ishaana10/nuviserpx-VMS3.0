@@ -37,6 +37,14 @@ if ($sale === null && $hold === null) {
 if ($sale === null) {
     http_response_code(409);
 }
+// The original prints once; reloading or coming back later gives the signed copy.
+if ($sale !== null) {
+    $sale = $fiscal->printable($tenant, $sale)['doc'];
+    if ($sale === null) {
+        $hold = 'The original receipt has already been issued, and FRCS has not signed the copy yet. Try again shortly.';
+        http_response_code(409);
+    }
+}
 header('Cache-Control: private, no-store, max-age=0');
 $e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>

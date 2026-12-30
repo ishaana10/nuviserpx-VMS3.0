@@ -113,6 +113,42 @@ class FiscalizationService
         return $this->outcome($this->fiscal()->retry($t, $id));
     }
 
+    public function issue_fiscal_proforma()
+    {
+        $d = $this->fiscal()->signProforma($this->tenantId(), \App\Support\Input::int($_POST['id'] ?? 0));
+        if ($d === null) {
+            return self::reply(false, 'That quote was not found, or fiscal signing is off.');
+        }
+        return is_string($d) ? self::reply(false, $d) : $this->outcome($d);
+    }
+
+    public function refund_fiscal_proforma()
+    {
+        $d = $this->fiscal()->refundProforma($this->tenantId(), \App\Support\Input::int($_POST['id'] ?? 0));
+        return $d === null ? self::reply(false, 'There is no signed pro forma to refund.') : $this->outcome($d);
+    }
+
+    public function training_sale()
+    {
+        $col = static fn (string $k, int $i): string => is_string($_POST[$k][$i] ?? null) ? $_POST[$k][$i] : '';
+        $str = static fn (string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+        $lines = [];
+        foreach (array_keys(is_array($_POST['name'] ?? null) ? $_POST['name'] : []) as $i) {
+            if (trim($col('name', (int)$i)) !== '') {
+                $lines[] = ['name' => $col('name', (int)$i), 'qty' => (float)$col('qty', (int)$i), 'price' => (float)$col('price', (int)$i),
+                    'label' => $col('label', (int)$i), 'gtin' => $col('gtin', (int)$i)];
+            }
+        }
+        $d = $this->fiscal()->signTraining($this->tenantId(), $str('token'), $lines, $str('buyer_tin'), $str('payment_type'));
+        return is_string($d) ? self::reply(false, $d) : $this->outcome($d);
+    }
+
+    public function training_refund()
+    {
+        $d = $this->fiscal()->refundTraining($this->tenantId(), \App\Support\Input::int($_POST['id'] ?? 0));
+        return $d === null ? self::reply(false, 'There is no signed training sale to refund.') : $this->outcome($d);
+    }
+
     public function issue_fiscal_copy()
     {
         $type = ($_POST['source_type'] ?? '') === 'credit_note' ? 'credit_note' : 'invoice';

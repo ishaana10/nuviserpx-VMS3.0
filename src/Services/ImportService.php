@@ -44,6 +44,7 @@ class ImportService
             'fields' => [
                 'product_code' => ['productcode', 'code', 'sku', 'itemcode', 'itemno'],
                 'name' => ['name', 'productname', 'item', 'itemname', 'title'],
+                'barcode' => ['barcode', 'gtin', 'ean', 'upc', 'ean13'],
                 'category' => ['category', 'group', 'productcategory'],
                 'unit' => ['unit', 'uom', 'unitofmeasure'],
                 'cost_price' => ['costprice', 'cost', 'unitcost', 'purchaseprice'],
@@ -53,7 +54,7 @@ class ImportService
                 'description' => ['description', 'notes', 'details'],
                 'status' => ['status', 'active'],
             ],
-            'sample' => ['SKU-001', 'Printer paper A4', 'Stationery', 'ream', '6.50', '9.90', '0', '10', '80gsm white', 'active'],
+            'sample' => ['SKU-001', 'Printer paper A4', '9400000000016', 'Stationery', 'ream', '6.50', '9.90', '0', '10', '80gsm white', 'active'],
         ],
         'accounts' => [
             'label' => 'Chart of Accounts',
@@ -265,6 +266,13 @@ class ImportService
         } elseif ($entity === 'products') {
             $text('product_code', 50, true);
             $text('name', 250, true);
+            if ($t('barcode') !== '') {
+                if (preg_match('/^\d{8,14}$/D', $t('barcode')) !== 1) {
+                    $err[] = "barcode '" . $t('barcode') . "' must be 8 to 14 digits";
+                } else {
+                    $out['barcode'] = $t('barcode');
+                }
+            }
             $text('category', 100);
             $text('unit', 20);
             $num('cost_price');
@@ -420,7 +428,8 @@ class ImportService
         $code = strtolower((string)($clean[$codeField] ?? ''));
         $name = strtolower((string)($clean['name'] ?? ''));
         // Repeats inside the file
-        foreach (array_filter(['code:' . $code => $code !== '', 'name:' . $name => $entity === 'accounts' && $name !== '']) as $k => $_) {
+        $barcode = $entity === 'products' ? (string)($clean['barcode'] ?? '') : '';
+        foreach (array_filter(['code:' . $code => $code !== '', 'name:' . $name => $entity === 'accounts' && $name !== '', 'barcode:' . $barcode => $barcode !== '']) as $k => $_) {
             if (isset($seen[$k])) {
                 return [null, "repeats row {$seen[$k]} (same " . strtok($k, ':') . ')'];
             }
@@ -434,6 +443,13 @@ class ImportService
             }
         } elseif ($entity === 'accounts' && $name !== '') {
             $row = $existing['name'][$name] ?? null;
+        }
+        if ($barcode !== '') {
+            foreach ($existing['code'] as $other) {
+                if ((string)($other['barcode'] ?? '') === $barcode && (int)$other['id'] !== (int)($row['id'] ?? 0)) {
+                    return [null, "barcode {$barcode} is already used by {$other['name']}"];
+                }
+            }
         }
         return [$row, null];
     }
@@ -450,7 +466,7 @@ class ImportService
             $r = json_decode((new PartyService($this->conn, $this->settings))->saveParty($post), true);
         } elseif ($entity === 'products') {
             if ($match) {
-                $post = array_merge($this->pick($match, ['product_code', 'name', 'category', 'unit', 'cost_price', 'selling_price', 'reorder_level', 'description', 'status']), array_diff_key($clean, ['stock_quantity' => 1]), ['id' => (int)$match['id']]);
+                $post = array_merge($this->pick($match, ['product_code', 'name', 'barcode', 'category', 'unit', 'cost_price', 'selling_price', 'reorder_level', 'description', 'status']), array_diff_key($clean, ['stock_quantity' => 1]), ['id' => (int)$match['id']]);
             } else {
                 $post = $clean;
             }

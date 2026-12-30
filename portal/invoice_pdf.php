@@ -13,8 +13,12 @@ if (!$portalCtx) {
     die('Sign in to the customer portal to download this invoice.');
 }
 
-$pdf = (new \App\Services\InvoiceService($conn, $_settings))
-    ->pdfForPortal(\App\Support\Input::int($_GET['id'] ?? 0), (int)$portalCtx['party_id'], (int)$portalCtx['tenant_id']);
+$svc = new \App\Services\InvoiceService($conn, $_settings);
+$pdf = $svc->pdfForPortal(\App\Support\Input::int($_GET['id'] ?? 0), (int)$portalCtx['party_id'], (int)$portalCtx['tenant_id']);
+if ($pdf === null && $svc->pdfProblem !== '') {
+    http_response_code(409);
+    die('This invoice cannot be downloaded just yet. Please try again in a few minutes.');
+}
 if ($pdf === null) {
     http_response_code(404);
     die('Invoice not found.');

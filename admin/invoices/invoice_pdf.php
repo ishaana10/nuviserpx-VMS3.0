@@ -19,7 +19,12 @@ if (\App\Support\Features::vms() && ($hold = (new \App\Services\FiscalisationSer
     die(htmlspecialchars($hold));
 }
 
-$pdf = (new \App\Services\InvoiceService($conn, $_settings))->pdf((int)($_GET['id'] ?? 0));
+$svc = new \App\Services\InvoiceService($conn, $_settings);
+$pdf = $svc->pdf((int)($_GET['id'] ?? 0));
+if ($pdf === null && $svc->pdfProblem !== '') {
+    http_response_code(409);
+    die(htmlspecialchars($svc->pdfProblem));
+}
 if ($pdf === null) {
     http_response_code(404);
     die('Invoice not found, or the PDF could not be built.');

@@ -12,7 +12,7 @@ if($method === 'GET'){
         $where .= " AND product_code = '{$code}' ";
     }
 
-    $qry = $conn->query("SELECT id, product_code, name, category, unit, cost_price, selling_price, stock_quantity, reorder_level, status FROM `product_list` {$where} ORDER BY name ASC");
+    $qry = $conn->query("SELECT id, product_code, name, barcode, category, unit, cost_price, selling_price, stock_quantity, reorder_level, status FROM `product_list` {$where} ORDER BY name ASC");
     $data = [];
     while($row = $qry->fetch_assoc()){
         $data[] = $row;
@@ -45,10 +45,26 @@ if($method === 'POST'){
         exit;
     }
 
+    $barcode = is_scalar($input['barcode'] ?? '') ? trim((string)($input['barcode'] ?? '')) : '-';
+    if($barcode !== ''){
+        if(!preg_match('/^\d{8,14}$/D', $barcode)){
+            http_response_code(400);
+            echo json_encode(['status' => 'failed', 'message' => 'barcode must be 8 to 14 digits.']);
+            exit;
+        }
+        if($conn->query("SELECT 1 FROM `product_list` WHERE tenant_id = '{$api_tenant_id}' AND delete_flag = 0 AND barcode = '{$barcode}' LIMIT 1")->num_rows){
+            http_response_code(409);
+            echo json_encode(['status' => 'failed', 'message' => 'That barcode is already used by another product.']);
+            exit;
+        }
+    }
+    $barcode_sql = $barcode === '' ? 'NULL' : "'{$barcode}'";
+
     $sql = "INSERT INTO `product_list` SET
         `tenant_id` = '{$api_tenant_id}',
         `product_code` = '{$product_code}',
         `name` = '{$name}',
+        `barcode` = {$barcode_sql},
         `category` = '{$category}',
         `unit` = '{$unit}',
         `cost_price` = '{$cost_price}',

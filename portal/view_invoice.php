@@ -37,6 +37,9 @@ if ($sys_qry) {
 
 $fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationService($conn))->outputProblem($portal_tenant_id, 'invoice', $id) : null;
 
+// With FRCS receipts the page itself is not printed: the PDF gives the original once and a signed copy afterwards.
+$fiscalSigned = \App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->signedForInvoice($portal_tenant_id, $id);
+
 $status_class = [
     'draft' => 'secondary',
     'unpaid' => 'danger',
@@ -56,8 +59,12 @@ $status_class = [
     .container { max-width: 100% !important; width: 100% !important; padding: 0 !important; }
   }
 </style>
-<body onload="<?php echo isset($_GET['print']) && $fiscalHold === null ? 'window.print()' : '' ?>">
+<body onload="<?php echo isset($_GET['print']) && $fiscalHold === null && !$fiscalSigned ? 'window.print()' : '' ?>">
 <div class="container py-4">
+<?php if ($fiscalSigned && $fiscalHold === null): ?>
+    <div class="alert alert-info no-print">To print this invoice with its FRCS receipt, use Download PDF. The first download is the original; later ones are marked as a copy.</div>
+    <style>@media print { .container > * { display: none !important; } }</style>
+<?php endif; ?>
 <?php if ($fiscalHold !== null): ?>
     <div class="alert alert-warning"><?= htmlspecialchars($fiscalHold) ?></div>
     <style>@media print { .container > * { display: none !important; } .container > .alert { display: block !important; } }</style>
@@ -65,7 +72,7 @@ $status_class = [
     <div class="no-print mb-3 text-right">
         <?php if ($fiscalHold === null): ?>
         <a href="invoice_pdf.php?id=<?php echo (int)$id ?>&download=1" class="btn btn-primary btn-sm font-weight-bold"><i class="fas fa-file-pdf mr-1"></i> Download PDF</a>
-        <button onclick="window.print()" class="btn btn-outline-secondary btn-sm font-weight-bold ml-1"><i class="fas fa-print mr-1"></i> Print</button>
+        <?php if (!$fiscalSigned): ?><button onclick="window.print()" class="btn btn-outline-secondary btn-sm font-weight-bold ml-1"><i class="fas fa-print mr-1"></i> Print</button><?php endif; ?>
         <?php endif; ?>
         <button onclick="window.close()" class="btn btn-secondary btn-sm ml-1"><i class="fas fa-times mr-1"></i> Close Window</button>
     </div>
