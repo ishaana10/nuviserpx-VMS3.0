@@ -206,6 +206,11 @@ $title_label = $order['type'] === 'proforma' ? 'PROFORMA INVOICE' : 'SALES ORDER
             </div>
         </div>
 
+        <?php if (\App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->enabled((int)$tenant_id)): ?>
+        <!-- At least twice the size of the total. -->
+        <div class="text-center mt-3" style="font-size:3rem;font-weight:800;color:#000;line-height:1.15">THIS IS NOT A FISCAL INVOICE</div>
+        <?php endif; ?>
+
         <!-- Footer Signatures -->
         <div class="row mt-5 pt-4">
             <div class="col-6 text-center">
@@ -216,6 +221,8 @@ $title_label = $order['type'] === 'proforma' ? 'PROFORMA INVOICE' : 'SALES ORDER
             </div>
         </div>
     </div>
+
+    <?php include __DIR__ . '/fiscal_proforma.inc.php'; ?>
 
     <?php if (count($history) > 1): ?>
     <div class="px-4 pb-3 no-print">

@@ -20,7 +20,7 @@ class InventoryService
         $tenant_id = $this->settings->active_tenant_id();
 
         // Text fields must be text (a list such as name[]=x is refused), and spaces around them do not count.
-        foreach (['id', 'product_code', 'name', 'category', 'unit', 'description', 'cost_price', 'selling_price', 'stock_quantity', 'reorder_level', 'status'] as $k) {
+        foreach (['id', 'product_code', 'name', 'category', 'unit', 'description', 'cost_price', 'selling_price', 'stock_quantity', 'reorder_level', 'status', 'barcode'] as $k) {
             if (isset($post[$k]) && !is_string($post[$k]) && !is_int($post[$k]) && !is_float($post[$k])) {
                 return $fail('Some of the details are not in a valid form. Check them and try again.');
             }
@@ -64,6 +64,19 @@ class InventoryService
         if ($editing && !$this->conn->query("SELECT 1 FROM `product_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}' AND delete_flag = 0")->num_rows) {
             return $fail('That item could not be found.');
         }
+
+        // GTIN barcode: optional, and left as it is when the form does not send it. One live item per barcode.
+        $barcode = array_key_exists('barcode', $post) ? $raw('barcode') : null;
+        if ($barcode !== null && $barcode !== '') {
+            if (preg_match('/^\d{8,14}$/D', $barcode) !== 1) {
+                return $fail('The barcode (GTIN) must be 8 to 14 digits.');
+            }
+            $used = $this->conn->query("SELECT name FROM `product_list` WHERE tenant_id = '{$tenant_id}' AND delete_flag = 0 AND barcode = '{$barcode}' AND id <> " . (int)$id . ' LIMIT 1');
+            if ($used && ($other = $used->fetch_assoc())) {
+                return $fail("That barcode is already used by {$other['name']}.");
+            }
+        }
+        $barcodeSql = $barcode === null ? '' : '`barcode` = ' . ($barcode === '' ? 'NULL' : "'{$barcode}'") . ",\n				";
 
         $product_code = $this->conn->real_escape_string($code_raw);
         $name = $this->conn->real_escape_string($name_raw);
@@ -117,7 +130,7 @@ class InventoryService
 				`is_tracked` = '" . ($is_tracked ?? 1) . "',
 				`is_sold` = '" . ($is_sold ?? 1) . "',
 				`is_purchased` = '" . ($is_purchased ?? 1) . "',
-				`description` = '{$description}',
+				{$barcodeSql}`description` = '{$description}',
 				`status` = '{$status}'";
             $save = $this->conn->query($sql);
             $product_id = $this->conn->insert_id;
@@ -148,7 +161,7 @@ class InventoryService
 				`selling_price` = '{$selling_price}',
 				`reorder_level` = '{$reorder_level}',
 				`track_batches` = '{$track_batches}',
-" . ($is_tracked === null ? '' : "				`is_tracked` = '{$is_tracked}',\n") . ($is_sold === null ? '' : "				`is_sold` = '{$is_sold}',\n") . ($is_purchased === null ? '' : "				`is_purchased` = '{$is_purchased}',\n") . "				`description` = '{$description}',
+" . ($is_tracked === null ? '' : "				`is_tracked` = '{$is_tracked}',\n") . ($is_sold === null ? '' : "				`is_sold` = '{$is_sold}',\n") . ($is_purchased === null ? '' : "				`is_purchased` = '{$is_purchased}',\n") . "				{$barcodeSql}`description` = '{$description}',
 				`status` = '{$status}'
 				WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'";
             $save = $this->conn->query($sql);

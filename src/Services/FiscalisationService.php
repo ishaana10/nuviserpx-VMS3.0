@@ -19,6 +19,8 @@ use mysqli;
  */
 final class FiscalisationService
 {
+    use FiscalModes;
+
     private const INVOICE_TYPES = ['normal' => 0, 'proforma' => 1, 'copy' => 2, 'training' => 3, 'advance' => 4];
     private const TRANSACTION_TYPES = ['sale' => 0, 'refund' => 1];
     public const PAYMENT_TYPES = ['other' => 0, 'cash' => 1, 'card' => 2, 'check' => 3, 'wire' => 4, 'voucher' => 5, 'mobile' => 6];
@@ -339,7 +341,13 @@ final class FiscalisationService
             return $d ?: null;
         }
         $id = (int)$d['source_id'];
+        if ($abandoned = $this->abandonProforma($tenantId, $d)) {
+            return $abandoned;
+        }
         $build = function () use ($tenantId, $d, $id) {
+            if (in_array($d['invoice_type'], ['proforma', 'training'], true)) {
+                return $this->modeRequest($tenantId, $d);
+            }
             if ($d['invoice_type'] === 'normal' && $d['source_type'] === 'invoice' && $d['transaction_type'] === 'sale') {
                 $inv = $this->invoice($tenantId, $id);
                 return $inv && !in_array($inv['status'], ['draft', 'cancelled'], true) ? $this->invoiceRequest($tenantId, $inv) : 'This invoice is no longer issued.';
@@ -352,7 +360,8 @@ final class FiscalisationService
             // Refunds of cancellations and copies repeat what was signed before.
             $orig = null;
             foreach ($this->documents($tenantId, $d['source_type'], $id) as $o) {
-                if ($o['invoice_type'] === 'normal' && $o['status'] === 'signed') {
+                // A copy repeats the sale or the refund it is a copy of; a cancellation refund repeats the sale.
+                if ($o['invoice_type'] === 'normal' && $o['status'] === 'signed' && ($d['invoice_type'] !== 'copy' || $o['transaction_type'] === $d['transaction_type'])) {
                     $orig = $o;
                 }
             }
@@ -688,7 +697,7 @@ final class FiscalisationService
         return array_map(fn ($c) => $c / 100, $out);
     }
 
-    /** @param list<array{name:string,qty:float,gross:float,rate:float,label?:string}> $lines */
+    /** @param list<array{name:string,qty:float,gross:float,rate:float,label?:string,gtin?:string}> $lines */
     private function items(int $tenantId, array $lines, float $target): array|string
     {
         if (!$lines) {
@@ -714,7 +723,7 @@ final class FiscalisationService
                 'unitPrice'   => round($totals[$i] / $qty, 2),
                 'totalAmount' => $totals[$i],
                 'labels'      => [$label],
-            ];
+            ] + (preg_match('/^\d{8,14}$/D', (string)($l['gtin'] ?? '')) ? ['gtin' => (string)$l['gtin']] : []);
         }
         return $items;
     }
@@ -725,12 +734,13 @@ final class FiscalisationService
         if (is_string($body)) {
             return $body;
         }
-        $q = $this->conn->query('SELECT item_name, qty, tax_rate, tax_label, amount FROM invoice_items WHERE invoice_id = ' . (int)$inv['id'] . ' ORDER BY id');
+        $q = $this->conn->query('SELECT i.item_name, i.qty, i.tax_rate, i.tax_label, i.amount, p.barcode FROM invoice_items i
+            LEFT JOIN product_list p ON p.id = i.product_id AND p.tenant_id = ' . $tenantId . ' WHERE i.invoice_id = ' . (int)$inv['id'] . ' ORDER BY i.id');
         $untaxed = (float)$inv['tax_amount'] == 0.0;   // "No tax" invoices keep the line's rate but charge none
         $lines = [];
         foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $r) {
             $lines[] = ['name' => (string)$r['item_name'], 'qty' => (float)$r['qty'], 'gross' => (float)$r['amount'],
-                'rate' => $untaxed ? 0.0 : (float)$r['tax_rate'], 'label' => (string)$r['tax_label']];
+                'rate' => $untaxed ? 0.0 : (float)$r['tax_rate'], 'label' => (string)$r['tax_label'], 'gtin' => (string)($r['barcode'] ?? '')];
         }
         // The lines must really come to the invoice total: a different total is never scaled into place.
         $rateFx = !empty($inv['currency']) ? (float)$inv['fx_rate'] : 1.0;
@@ -744,9 +754,13 @@ final class FiscalisationService
         if (is_string($items)) {
             return $items;
         }
-        // Raised on credit terms: how it will be paid is not yet known.
-        $paidBy = self::PAYMENT_TYPES[(string)($inv['fiscal_payment_type'] ?? '')] ?? self::PAYMENT_TYPES['other'];
-        return $body + ['payment' => [['amount' => round((float)$inv['total'], 2), 'paymentType' => $paidBy]], 'items' => $items];
+        // Raised from a quote with a fiscal pro forma: the sale refers to it.
+        if ($pro = $this->proformaFor($tenantId, $inv)) {
+            $body['referentDocumentNumber'] = $pro['sdc_invoice_number'];
+            $body['referentDocumentDT'] = $pro['sdc_time'];
+        }
+        $payment = \App\Support\SplitPayment::forInvoice($inv);
+        return is_string($payment) ? $payment : $body + ['payment' => $payment, 'items' => $items];
     }
 
     private function creditNoteRequest(int $tenantId, array $note): array|string
@@ -782,10 +796,14 @@ final class FiscalisationService
             }
         }
         $pick = fn (float $r): string => count($sold[number_format($r, 2)] ?? []) === 1 ? (string)array_key_first($sold[number_format($r, 2)]) : '';
-        $q = $this->conn->query('SELECT description, qty, net, tax, tax_rate FROM credit_note_lines WHERE note_id = ' . (int)$note['id'] . ' ORDER BY id');
+        // A line that names no product takes the barcode signed on the sale for the same item name.
+        $soldGtin = array_column((array)(json_decode((string)($orig['request_json'] ?? ''), true)['items'] ?? []), 'gtin', 'name');
+        $q = $this->conn->query('SELECT l.description, l.qty, l.net, l.tax, l.tax_rate, p.barcode FROM credit_note_lines l
+            LEFT JOIN product_list p ON p.id = l.product_id AND p.tenant_id = ' . $tenantId . ' WHERE l.note_id = ' . (int)$note['id'] . ' ORDER BY l.id');
         $lines = [];
         foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $r) {
-            $lines[] = ['name' => (string)$r['description'], 'qty' => (float)$r['qty'], 'gross' => (float)$r['net'] + (float)$r['tax'], 'rate' => (float)$r['tax_rate'], 'label' => $pick((float)$r['tax_rate'])];
+            $lines[] = ['name' => (string)$r['description'], 'qty' => (float)$r['qty'], 'gross' => (float)$r['net'] + (float)$r['tax'], 'rate' => (float)$r['tax_rate'], 'label' => $pick((float)$r['tax_rate']),
+                'gtin' => (string)($r['barcode'] ?? $soldGtin[$r['description']] ?? '')];
         }
         if (!$lines) {
             $net = (float)$note['subtotal'];
@@ -796,8 +814,15 @@ final class FiscalisationService
         if (is_string($items)) {
             return $items;
         }
-        $paidBy = self::PAYMENT_TYPES[(string)($inv['fiscal_payment_type'] ?? '')] ?? self::PAYMENT_TYPES['other'];
-        return $body + ['payment' => [['amount' => round((float)$note['total'], 2), 'paymentType' => $paidBy]], 'items' => $items];
+        // The refund goes back by the methods signed on the sale (or, raised before fiscal signing, recorded on the invoice).
+        $soldBy = (array)(json_decode((string)($orig['request_json'] ?? ''), true)['payment'] ?? []);
+        if (!$soldBy) {
+            $soldBy = \App\Support\SplitPayment::forInvoice($inv);
+            $soldBy = is_string($soldBy) ? [] : $soldBy;
+        }
+        $payment = $soldBy ? \App\Support\SplitPayment::refund($soldBy, (float)$note['total'])
+            : [['amount' => round((float)$note['total'], 2), 'paymentType' => self::PAYMENT_TYPES['other']]];
+        return $body + ['payment' => $payment, 'items' => $items];
     }
 
     /** A copy or refund of an already signed document, built from exactly what was signed. */

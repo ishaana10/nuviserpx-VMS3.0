@@ -343,7 +343,10 @@ class SalesOrderService
                 $post['item_tax_rate'][] = $ln['tax_rate'];
                 $post['product_id'][] = (int)$ln['product_id'] > 0 ? $ln['product_id'] : '';
             }
-            $res = json_decode($this->container->make(\App\Services\InvoiceService::class)->saveInvoice($post), true);
+            $invoices = $this->container->make(\App\Services\InvoiceService::class);
+            $invoices->fromOrderId = (int)$sales_order_id;
+            $res = json_decode($invoices->saveInvoice($post), true);
+            $invoices->fromOrderId = 0;
             if (($res['status'] ?? '') !== 'success' || empty($res['id'])) {
                 $this->confirm_error = (string)($res['msg'] ?? 'The invoice could not be created.');
                 return false;

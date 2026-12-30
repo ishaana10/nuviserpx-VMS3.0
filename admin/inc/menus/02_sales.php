@@ -15,6 +15,22 @@
                                             <p>Sales Invoices</p>
                                         </a>
                                     </li>
+                                    <?php if (\App\Support\Features::vms()): ?>
+                                    <li class="nav-item">
+                                        <a href="<?php echo base_url ?>admin/?page=invoices/training" class="nav-link nav-invoices_training tree-item">
+                                            <i class="nav-icon fas fa-graduation-cap"></i>
+                                            <p>Training Mode</p>
+                                        </a>
+                                    </li>
+                                    <?php endif; ?>
+                                    <?php if ($_settings->can_access('invoices_create')): ?>
+                                    <li class="nav-item">
+                                        <a href="<?php echo base_url ?>admin/?page=invoices/import" class="nav-link nav-invoices_import tree-item">
+                                            <i class="nav-icon fas fa-file-import"></i>
+                                            <p>Import Sales</p>
+                                        </a>
+                                    </li>
+                                    <?php endif; ?>
                                     <li class="nav-item">
                                         <a href="<?php echo base_url ?>admin/?page=payment_reminders" class="nav-link nav-payment_reminders tree-item">
                                             <i class="nav-icon fas fa-bell"></i>

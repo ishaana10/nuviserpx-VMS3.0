@@ -91,6 +91,9 @@ $fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationSer
 // Signed by another system: cancelling here does not refund it with FRCS.
 $fiscalElsewhere = \App\Support\Features::vms() ? ((new \App\Services\FiscalisationService($conn))->externalNumbers((int)$tenant_id, [$id])[$id] ?? '') : '';
 
+// With FRCS receipts the page itself is not printed: the PDF gives the original once and a signed copy afterwards.
+$fiscalSigned = \App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->signedForInvoice((int)$tenant_id, $id);
+
 $status_class = [
     'draft'          => 'warning',
     'unpaid'         => 'danger',
@@ -143,6 +146,10 @@ $status_class = [
 <?php if ($fiscalHold !== null): ?>
 <div class="alert alert-warning"><i class="fas fa-exclamation-triangle mr-1"></i> <?= htmlspecialchars($fiscalHold) ?></div>
 <style>@media print { #print-area { display: none !important; } .content-wrapper::before { content: "Not signed by FRCS yet: this invoice cannot be printed."; } }</style>
+<?php endif; ?>
+<?php if ($fiscalSigned && $fiscalHold === null): ?>
+<style>@media print { #print-area { display: none !important; } .content-wrapper::before { content: "Use the Print Invoice button to print this invoice with its FRCS receipt."; } }</style>
+<p class="small text-muted no-print">The first print, PDF or email of this invoice is the original. After that, a signed FRCS copy marked "THIS IS NOT A FISCAL INVOICE" is given.</p>
 <?php endif; ?>
 <div class="card card-outline card-primary">
     <div class="card-header no-print d-flex justify-content-between align-items-center">
@@ -450,6 +457,10 @@ $status_class = [
 <script>
 // "Save as PDF" from the print dialog names the file after the page title: Customer-InvoiceNo.
 function nvPrintInvoice(){
+<?php if ($fiscalSigned): ?>
+    window.open('invoices/invoice_pdf.php?id=<?= (int)$invoice['id'] ?>', '_blank', 'noopener');
+    return;
+<?php endif; ?>
     var t = document.title, n = <?= json_encode(trim(preg_replace('/[^A-Za-z0-9.]+/', '-', $invoice['party_name'] . ' ' . $invoice['invoice_no']), '-.')) ?>;
     var back = function(){ document.title = t; window.removeEventListener('afterprint', back); };
     window.addEventListener('afterprint', back);

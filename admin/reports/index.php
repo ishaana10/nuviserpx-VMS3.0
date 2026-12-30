@@ -44,6 +44,7 @@ $sections = [
     ]],
     ['Tax', 'fas fa-receipt', 'reports_view', [
         ['tax/report', 'VAT Return', 'fas fa-receipt', 'Output VAT on sales and input VAT on purchases for a period, and the net payable to the tax authority.'],
+        ...(\App\Support\Features::vms() ? [['reports/fiscal_daily', 'Fiscal Daily Report', 'fas fa-calendar-day', 'What FRCS signed on a day or over a period: counts, totals by payment type and tax label, and anything still unsigned.']] : []),
     ]],
     ['Payroll', 'fas fa-users-cog', 'payroll_view', [
         ['reports/payroll_accounting', 'Payroll Accounting', 'fas fa-file-invoice-dollar', 'Gross pay, income tax, pension contributions and net pay for a month, with employer costs.'],

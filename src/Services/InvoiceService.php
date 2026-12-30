@@ -16,6 +16,13 @@ class InvoiceService
         private readonly SystemSettings $settings
     ) {}
 
+    /** Set by the quote / order code before saving: the new invoice remembers where it came from. */
+    public int $fromOrderId = 0;
+    /** Why the last PDF was not built, when the reason is FRCS. */
+    public string $pdfProblem = '';
+    /** @var list<int> Originals handed out by the last PDF. */
+    private array $issuedNow = [];
+
     /** Fiscal signing for the signed-in company (does nothing unless it is switched on). */
     private function fiscal(): FiscalisationService
     {
@@ -130,6 +137,19 @@ class InvoiceService
             $subtotal = $calc['subtotal'];
             $tax_amount = $calc['tax'];
             $total = $calc['total'];
+        }
+
+        // Several payment methods for one sale: the parts must come to the total before anything is written.
+        $split = null;
+        if (!$isCancel && ($post['fiscal_payment_type'] ?? '') === 'split') {
+            if ((new FxService($this->conn, $this->settings))->isForeign(strtoupper(trim((string)($post['currency'] ?? ''))))) {
+                return $fail('A split payment is in the company currency only.');
+            }
+            $parts = \App\Support\SplitPayment::parse($post['payment_split_type'] ?? null, $post['payment_split_amount'] ?? null, $total);
+            if (isset($parts['error'])) {
+                return $fail($parts['error']);
+            }
+            $split = (string)json_encode($parts['rows']);
         }
 
         // FRCS works tax out on the discounted price; a discount taken off after tax would leave the books' VAT higher.
@@ -406,10 +426,13 @@ class InvoiceService
                 \App\Services\NotificationService::safely($this->conn, fn ($n) => $n->invoiceIssued((int)$tenant_id, (int)$party_id, (int)$invoice_id, $storedNo, (float)$total));
             }
             $resp['msg'] = empty($id) ? " Invoice created successfully." : " Invoice updated successfully.";
-            if (isset($post['fiscal_payment_type']) && is_string($post['fiscal_payment_type']) && isset(FiscalisationService::PAYMENT_TYPES[$post['fiscal_payment_type']])) {
-                $paid = $this->conn->prepare('UPDATE invoice_list SET fiscal_payment_type = ? WHERE id = ? AND tenant_id = ?');
-                $paid->bind_param('sii', $post['fiscal_payment_type'], $invoice_id, $tenant_id);
+            if (isset($post['fiscal_payment_type']) && is_string($post['fiscal_payment_type']) && ($split !== null || isset(FiscalisationService::PAYMENT_TYPES[$post['fiscal_payment_type']]))) {
+                $paid = $this->conn->prepare('UPDATE invoice_list SET fiscal_payment_type = ?, fiscal_payments = ? WHERE id = ? AND tenant_id = ?');
+                $paid->bind_param('ssii', $post['fiscal_payment_type'], $split, $invoice_id, $tenant_id);
                 $paid->execute();
+            }
+            if (empty($id) && $this->fromOrderId > 0) {
+                $this->conn->query('UPDATE invoice_list SET source_order_id = ' . $this->fromOrderId . ' WHERE id = ' . (int)$invoice_id . ' AND tenant_id = ' . (int)$tenant_id);
             }
             // Signed after the invoice is saved: a failure leaves it saved, unsigned and not printable until retried.
             if ($status !== 'draft' && ($signed = $this->fiscal()->signInvoice((int)$tenant_id, (int)$invoice_id, empty($id) || ($cur['status'] ?? '') === 'draft'))) {
@@ -782,6 +805,8 @@ class InvoiceService
 
     private function buildPdf(int $id, int $tid, ?int $onlyPartyId, array $brand, string $currency): ?array
     {
+        $this->pdfProblem = '';
+        $this->issuedNow = [];
         try {
             $sql = "SELECT i.*, p.name AS party_name, p.party_code, p.address AS party_address, p.tin AS party_tin, p.email AS party_email
                       FROM invoice_list i INNER JOIN party_list p ON p.id = i.party_id AND p.tenant_id = i.tenant_id
@@ -816,15 +841,24 @@ class InvoiceService
             if ($fiscal->outputProblem($tid, 'invoice', $id) !== null) {
                 return null;
             }
-            $signed = $fiscal->signedForInvoice($tid, $id);
+            // The original once; after that the signed copy.
+            $set = $fiscal->printSet($tid, $id);
+            if ($set['problem'] !== null) {
+                $this->pdfProblem = $set['problem'];
+                return null;
+            }
+            $signed = $set['docs'];
+            $this->issuedNow = $set['claimed'];
+            $reprint = (bool)array_filter($signed, static fn (array $d): bool => $d['invoice_type'] === 'copy' && $d['source_type'] === 'invoice' && $d['transaction_type'] === 'sale');
             foreach ($fiscal->documents($tid, 'invoice', $id) as $d) {
                 if ($d['status'] === 'external') {
                     $inv['notes'] = trim("FRCS fiscal invoice {$d['sdc_invoice_number']} (signed by another system)\n" . (string)($inv['notes'] ?? ''));
                 }
             }
-            $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency, $signed);
+            $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency, $signed, $reprint);
             return ['name' => \App\Support\InvoicePdf::filename((string)$inv['invoice_no'], (string)($inv['party_name'] ?? '')), 'data' => $data];
         } catch (\Throwable $e) {
+            (new FiscalisationService($this->conn))->releaseOriginals($tid, $this->issuedNow);
             error_log('[invoice-pdf] ' . $e->getMessage());
             return null;
         }
@@ -871,12 +905,13 @@ class InvoiceService
         // for a fiscal invoice, where the PDF carries the FRCS receipt.
         $pdf = $this->pdf($id);
         if ($pdf === null && $this->fiscal()->documents((int)$tenant_id, 'invoice', (int)$id)) {
-            return json_encode(['status' => 'failed', 'msg' => 'The fiscal receipt could not be built, so the invoice was not sent.']);
+            return json_encode(['status' => 'failed', 'msg' => $this->pdfProblem ?: 'The fiscal receipt could not be built, so the invoice was not sent.']);
         }
         $send = Emailer::send_invoice_email($email_to, $invoice, $items, $sys_info, $pdf);
         if ($send) {
             return json_encode(['status' => 'success', 'msg' => "Invoice #{$invoice['invoice_no']} sent successfully to {$email_to}."]);
         } else {
+            $this->fiscal()->releaseOriginals((int)$tenant_id, $this->issuedNow);   // it never reached the customer
             return json_encode(['status' => 'failed', 'msg' => 'Failed to send invoice email. Please check SMTP settings.']);
         }
     }

@@ -7,6 +7,7 @@
 	<div class="card-header">
 		<h3 class="card-title"><i class="fas fa-file-invoice text-primary"></i> Invoices Management</h3>
 		<div class="card-tools">
+			<?php if ($_settings->can_access('invoices_create')): ?><a href="./?page=invoices/import" class="btn btn-flat btn-default btn-sm"><span class="fas fa-file-import"></span> Import Sales</a><?php endif; ?>
 			<a href="./?page=invoices/manage_invoice" class="btn btn-flat btn-primary btn-sm"><span class="fas fa-plus"></span> Create New Invoice</a>
 		</div>
 	</div>

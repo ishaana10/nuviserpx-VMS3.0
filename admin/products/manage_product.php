@@ -32,6 +32,11 @@ if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
 			<input type="text" name="name" id="name" class="form-control form-control-sm rounded-0" value="<?php echo isset($name) ? $name : ''; ?>" required/>
 		</div>
 
+		<div class="form-group">
+			<label for="barcode" class="control-label">Barcode (GTIN)</label>
+			<input type="text" name="barcode" id="barcode" class="form-control form-control-sm rounded-0" inputmode="numeric" maxlength="14" pattern="[0-9]{8,14}" value="<?php echo htmlspecialchars((string)($barcode ?? '')); ?>" placeholder="Optional: 8 to 14 digits, scan or type"/>
+		</div>
+
 		<div class="row">
 			<div class="col-md-4 form-group">
 				<label for="unit" class="control-label">Unit of Measure</label>
@@ -107,6 +112,8 @@ if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
 			$('#track_batches').closest('.form-group').toggle(on);
 		}
 		$('#is_tracked').on('change', syncTracked); syncTracked();
+		// A scanner ends with Enter: that must not save the item half filled in.
+		$('#barcode').on('keydown', function(e){ if(e.which === 13){ e.preventDefault(); } });
 		$('#product-form').submit(function(e){
 			e.preventDefault();
             var _this = $(this)

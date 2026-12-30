@@ -38,7 +38,7 @@ final class InvoicePdf
      * @param array $tmpl      invoice template: label_color, footer_notes
      * @param array $fiscal    signed fiscal_documents rows; each is printed on its own page as FRCS's receipt
      */
-    public static function render(array $invoice, array $items, array $customer, array $brand, array $tmpl, string $currency, array $fiscal = []): string
+    public static function render(array $invoice, array $items, array $customer, array $brand, array $tmpl, string $currency, array $fiscal = [], bool $reprint = false): string
     {
         $t = [PdfDoc::class, 't'];
         $tp = PdfTemplate::from($tmpl);
@@ -67,6 +67,13 @@ final class InvoicePdf
         } else {
             $pdf->SetTextColor($label[0], $label[1], $label[2]);
             $pdf->Cell(0, 10, $title, 0, 1);
+        }
+        if ($reprint) {
+            // Twice the size of the total.
+            $pdf->SetFont($f, 'B', 22);
+            $pdf->SetTextColor(0, 0, 0);
+            $pdf->Cell(0, 10, 'COPY', 0, 1, 'C');
+            $pdf->Cell(0, 10, FiscalReceipt::WARNING, 0, 1, 'C');
         }
         $pdf->Ln(1);
 

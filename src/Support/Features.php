@@ -18,6 +18,8 @@ final class Features
     /** Pages that belong to a feature that is switched off. */
     private const PAGES = [
         'settings/vms_settings'    => 'vms',
+        'reports/fiscal_daily'     => 'vms',
+        'invoices/training'        => 'vms',
     ];
 
     public static function pageAvailable(string $page): bool

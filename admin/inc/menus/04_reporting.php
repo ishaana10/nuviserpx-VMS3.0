@@ -15,6 +15,14 @@
                                             <p>All Reports Hub</p>
                                         </a>
                                     </li>
+                                    <?php if (\App\Support\Features::vms()): ?>
+                                    <li class="nav-item">
+                                        <a href="<?php echo base_url ?>admin/?page=reports/fiscal_daily" class="nav-link nav-reports_fiscal_daily tree-item">
+                                            <i class="nav-icon fas fa-calendar-day"></i>
+                                            <p>Fiscal Daily Report</p>
+                                        </a>
+                                    </li>
+                                    <?php endif; ?>
                                     <li class="nav-item">
                                         <a href="<?php echo base_url ?>admin/?page=reports/general_ledger" class="nav-link nav-reports_general_ledger tree-item">
                                             <i class="nav-icon fas fa-book-open"></i>
