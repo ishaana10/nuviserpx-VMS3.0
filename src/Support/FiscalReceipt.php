@@ -78,36 +78,33 @@ final class FiscalReceipt
         $p = self::parts($doc);
         $e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $pre = static fn (string $s): string => '<pre style="margin:0;font-family:\'Courier New\',Courier,monospace;font-size:13px;line-height:1.25;color:#000;background:none;border:0;padding:0;overflow:visible">' . $s . '</pre>';
-        $out = '';
-        $buf = '';
-        $flush = function () use (&$out, &$buf, $pre): void {
-            if (strlen($buf) > 0) {
-                $out .= $pre($buf);
-                $buf = '';
-            }
-        };
-        $qr = function () use (&$out, $p, $e): void {
-            if ($p['qr'] !== null) {
-                $img = '<img alt="FRCS verification QR code" style="width:45mm;height:45mm;image-rendering:pixelated;margin:6px auto;display:block" src="data:image/gif;base64,' . base64_encode($p['qr']) . '">';
-                $out .= $p['url'] !== '' ? '<a href="' . $e($p['url']) . '" target="_blank" rel="noopener noreferrer">' . $img . '</a>' : $img;
-            }
-        };
+        $qr = '';
+        if ($p['qr'] !== null) {
+            $img = '<img alt="FRCS verification QR code" style="width:45mm;height:45mm;image-rendering:pixelated;margin:6px auto;display:block" src="data:image/gif;base64,' . base64_encode($p['qr']) . '">';
+            $qr = $p['url'] !== '' ? '<a href="' . $e($p['url']) . '" target="_blank" rel="noopener noreferrer">' . $img . '</a>' : $img;
+        }
+        // Runs of ordinary lines share one <pre>; the QR code and the enlarged warning break the run.
+        $parts = [];
+        $run = [];
         foreach ($p['lines'] as $i => [$line, $big]) {
+            if ($i === $p['qr_at'] || $big) {
+                $parts[] = $run ? $pre(implode('', $run)) : '';
+                $run = [];
+            }
             if ($i === $p['qr_at']) {
-                $flush();
-                $qr();
+                $parts[] = $qr;
             }
             if ($big) {
-                $flush();
-                $out .= '<div style="font:bold 2.6rem/1.15 \'Courier New\',Courier,monospace;color:#000;text-align:center">' . $e($line) . '</div>';
+                $parts[] = '<div style="font:bold 2.6rem/1.15 \'Courier New\',Courier,monospace;color:#000;text-align:center">' . $e($line) . '</div>';
             } else {
-                $buf .= $e($line) . "\n";
+                $run[] = $e($line) . "\n";
             }
         }
-        $flush();
+        $parts[] = $run ? $pre(implode('', $run)) : '';
         if ($p['qr_at'] >= count($p['lines'])) {
-            $qr();
+            $parts[] = $qr;
         }
+        $out = implode('', $parts);
         if ($p['messages'] !== '') {
             $out .= $pre($e($p['messages']));
         }
