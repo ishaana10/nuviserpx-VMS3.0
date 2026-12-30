@@ -12,6 +12,10 @@ if ($on && !$fsvc->taxRates($tenant_id)) {
     $fsvc->refreshTaxRates($tenant_id);
 }
 $rates = $fsvc->taxRates($tenant_id);
+// New lines start on the label for the company's default tax rate, not on whichever label FRCS lists first.
+$defaultLabel = $rates ? $fsvc->labelForRate($tenant_id, (new \App\Services\TaxService($conn, $_settings))->defaultRate('sale')) : '';
+$defaultLabel = is_string($defaultLabel) ? $defaultLabel : '';
+$rates = $fsvc->taxRates($tenant_id);
 $products = [];
 $pq = $conn->query("SELECT name, selling_price, barcode FROM product_list WHERE tenant_id = {$tenant_id} AND delete_flag = 0 AND status = 1 ORDER BY name LIMIT 1000");
 foreach ($pq ? $pq->fetch_all(MYSQLI_ASSOC) : [] as $p) {
@@ -53,7 +57,7 @@ foreach ($sq ? $sq->fetch_all(MYSQLI_ASSOC) : [] as $s) {
                             <td><input name="qty[]" type="number" step="0.001" min="0.001" value="1" class="form-control form-control-sm" required></td>
                             <td><input name="price[]" type="number" step="0.01" min="0" class="form-control form-control-sm tr-price" required></td>
                             <td><select name="label[]" class="form-control form-control-sm" required>
-                                <?php foreach ($rates as $label => $r): ?><option value="<?= $h($label) ?>"><?= $h($label . ' - ' . $r['name'] . ' ' . $r['rate'] . '%') ?></option><?php endforeach; ?>
+                                <?php if ($defaultLabel === ''): ?><option value="">Choose a label</option><?php endif; ?><?php foreach ($rates as $label => $r): ?><option value="<?= $h($label) ?>"<?= (string)$label === $defaultLabel ? ' selected' : '' ?>><?= $h($label . ' - ' . $r['name'] . ' ' . $r['rate'] . '%') ?></option><?php endforeach; ?>
                             </select></td>
                             <td><button type="button" class="btn btn-sm btn-link text-danger tr-remove" title="Remove line">&times;</button></td>
                         </tr>
