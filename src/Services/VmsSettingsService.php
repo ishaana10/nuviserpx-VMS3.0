@@ -42,6 +42,7 @@ final class VmsSettingsService
         $chain = $out['cert'] . implode('', $out['extracerts'] ?? []);
         return [
             'cert'       => $chain,
+            'fingerprint' => (string)openssl_x509_fingerprint($out['cert'], 'sha256'),
             'key'        => $out['pkey'],
             'subject'    => is_array($cn) ? (string)end($cn) : (string)$cn,
             'expires_at' => date('Y-m-d H:i:s', (int)($x['validTo_time_t'] ?? 0)),
@@ -78,6 +79,7 @@ final class VmsSettingsService
         $passEnc = (string)($cur['pfx_password_enc'] ?? '');
         $subject = $cur['cert_subject'] ?? null;
         $expires = $cur['cert_expires_at'] ?? null;
+        $print = (string)($cur['cert_fingerprint'] ?? '');
         if ($pfx !== null || $password !== '') {
             $raw = $pfx ?? (string)base64_decode(Crypto::decrypt($pfxEnc), true);
             $pass = $password !== '' ? $password : Crypto::decrypt($passEnc);
@@ -89,6 +91,7 @@ final class VmsSettingsService
             $passEnc = Crypto::encrypt($pass);
             $subject = mb_substr($open['subject'], 0, 190);
             $expires = $open['expires_at'];
+            $print = $open['fingerprint'];
             if (strtotime($expires) <= time()) {
                 return 'This certificate has expired.';
             }
@@ -104,6 +107,29 @@ final class VmsSettingsService
                 return 'The FRCS authority certificate could not be read.';
             }
             $ca = $caPem;
+        }
+        // In production every company signs as its own taxpayer. (The sandbox lets one test certificate be shared.)
+        if ($env === 'production') {
+            $old = $this->conn->query("SELECT tenant_id, pfx_enc, pfx_password_enc FROM vms_settings WHERE cert_fingerprint = '' AND pfx_enc <> ''");
+            foreach ($old ? $old->fetch_all(MYSQLI_ASSOC) : [] as $row) {
+                $open = self::openPfx((string)base64_decode(Crypto::decrypt((string)$row['pfx_enc']), true), Crypto::decrypt((string)$row['pfx_password_enc']));
+                if (isset($open['fingerprint'])) {
+                    $u = $this->conn->prepare('UPDATE vms_settings SET cert_fingerprint = ?, updated_at = updated_at WHERE tenant_id = ?');
+                    $u->bind_param('si', $open['fingerprint'], $row['tenant_id']);
+                    $u->execute();
+                    if ((int)$row['tenant_id'] === $tenantId && $print === '') {
+                        $print = $open['fingerprint'];
+                    }
+                }
+            }
+        }
+        if ($env === 'production' && $print !== '') {
+            $q = $this->conn->prepare("SELECT 1 FROM vms_settings WHERE cert_fingerprint = ? AND environment = 'production' AND tenant_id <> ?");
+            $q->bind_param('si', $print, $tenantId);
+            $q->execute();
+            if ($q->get_result()->fetch_row()) {
+                return 'This certificate is already used by another company on this server. Each company needs its own from FRCS.';
+            }
         }
         $enabled = !empty($in['enabled']) ? 1 : 0;
         $pos = array_key_exists('pos_number', $in) ? trim((string)$in['pos_number']) : (string)($cur['pos_number'] ?? '');
@@ -128,6 +154,9 @@ final class VmsSettingsService
         if ($startsNow) {
             $this->conn->query('UPDATE vms_settings SET enabled_at = NOW() WHERE tenant_id = ' . $tenantId);
         }
+        $f = $this->conn->prepare('UPDATE vms_settings SET cert_fingerprint = ? WHERE tenant_id = ?');
+        $f->bind_param('si', $print, $tenantId);
+        $f->execute();
         if ($newEnv) {
             $this->conn->query('UPDATE vms_settings SET tax_rates_json = NULL, tax_rates_at = NULL WHERE tenant_id = ' . $tenantId);
         }

@@ -53,10 +53,10 @@ check('index statement is rewritten without IF NOT EXISTS', $p === ['table' => '
 
 // One runner at a time
 $other = new mysqli(...array_merge(nv_db_server(), [$db]));
-$other->query("SELECT GET_LOCK('nuviserpx_migrations', 0)");
+$other->query("SELECT GET_LOCK(CONCAT('nuviserpx_migrations:', MD5(IFNULL(DATABASE(), ''))), 0)");
 $put2('005_e.sql', 'CREATE TABLE t_e (id INT);');
 check('while another process holds the lock, the runner does nothing', $r->run($tmp) === [] && $c->query("SHOW TABLES LIKE 't_e'")->num_rows === 0);
-$other->query("SELECT RELEASE_LOCK('nuviserpx_migrations')");
+$other->query("SELECT RELEASE_LOCK(CONCAT('nuviserpx_migrations:', MD5(IFNULL(DATABASE(), ''))))");
 check('once the lock is free it runs', $r->run($tmp) === ['005_e.sql']);
 
 // Windows line endings do not change the checksum

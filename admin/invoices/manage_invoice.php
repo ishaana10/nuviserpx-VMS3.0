@@ -3,6 +3,7 @@ require_once(__DIR__ . '/../../config.php');
 
 $tenant_id = $_settings->active_tenant_id();
 $default_tax_rate = number_format((new \App\Services\TaxService($conn, $_settings))->defaultRate('sale'), 2, '.', '');
+$default_tax_pct = (float)$default_tax_rate . '%'; // for the labels; the script below follows the rates on the lines
 // Fiscal signing: empty unless the company has it switched on.
 $fiscal = new \App\Services\FiscalisationService($conn);
 $fiscal_on = $fiscal->enabled((int)$_settings->active_tenant_id());
@@ -125,6 +126,10 @@ while($ac = $accounts_qry->fetch_assoc()){
     padding: 8px 6px;
     vertical-align: middle;
 }
+
+/* The FRCS label under the tax rate needs room for its text. */
+.items-table .fiscal-label { width: 100%; }
+@media (min-width: 768px) { .items-table .fiscal-label { min-width: 11rem; } }
 
 /* Phones: each invoice line is a stacked card, so nothing scrolls sideways. */
 @media (max-width: 767px) {
@@ -267,10 +272,25 @@ while($ac = $accounts_qry->fetch_assoc()){
 
                 <div class="col-md-3 form-group mb-md-0">
                     <label for="tax_type" class="form-label-custom">Amounts Are</label>
+                    <?php
+                    // How this invoice (or the one copied) was entered. Older ones are worked out from their totals.
+                    $tax_mode = (string)($tax_type ?? '');
+                    $from_id = (int)($id ?? $clone_of ?? 0);
+                    if ($tax_mode === '' && $from_id > 0) {
+                        $m = $conn->query('SELECT i.total, i.tax_amount, i.discount, SUM(t.qty * t.unit_price * (1 - t.discount_pct / 100)) entered, MAX(t.tax_rate) rate
+                            FROM invoice_list i JOIN invoice_items t ON t.invoice_id = i.id WHERE i.id = ' . $from_id . ' AND i.tenant_id = ' . (int)$_settings->active_tenant_id() . ' GROUP BY i.id');
+                        $m = $m ? $m->fetch_assoc() : null;
+                        if ($m && (float)$m['tax_amount'] == 0.0) {
+                            $tax_mode = (float)$m['rate'] > 0 ? 'none' : 'exclusive';
+                        } elseif ($m && abs((float)$m['entered'] - (float)$m['discount'] - (float)$m['total']) < 0.05) {
+                            $tax_mode = 'inclusive';
+                        }
+                    }
+                    ?>
                     <select name="tax_type" id="tax_type" class="form-control form-control-modern">
-                        <option value="exclusive" selected>Tax exclusive (15% VAT added)</option>
-                        <option value="inclusive">Tax inclusive (VAT included)</option>
-                        <option value="none">No tax (0% Exempt)</option>
+                        <option value="exclusive">Tax exclusive (<?= $default_tax_pct ?> VAT added)</option>
+                        <option value="inclusive"<?= $tax_mode === 'inclusive' ? ' selected' : '' ?>>Tax inclusive (VAT included)</option>
+                        <option value="none"<?= $tax_mode === 'none' ? ' selected' : '' ?>>No tax (0% Exempt)</option>
                     </select>
                 </div>
             </div>
@@ -400,7 +420,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <input type="number" step="any" name="subtotal" id="subtotal" class="form-control form-control-sm text-right bg-transparent border-0 font-weight-bold" style="width: 150px;" value="<?php echo isset($subtotal) ? $subtotal : '0.00'; ?>" readonly>
                         </div>
                         <div class="d-flex justify-content-between mb-2">
-                            <span class="font-weight-bold text-muted">Total Tax (VAT 15%):</span>
+                            <span class="font-weight-bold text-muted" id="tax_total_label">Total Tax (VAT <?= $default_tax_pct ?>):</span>
                             <input type="number" step="any" name="tax_amount" id="tax_amount" class="form-control form-control-sm text-right bg-transparent border-0 font-weight-bold" style="width: 150px;" value="<?php echo isset($tax_amount) ? $tax_amount : '0.00'; ?>" readonly>
                         </div>
                         <div class="d-flex justify-content-between mb-2 align-items-center">
@@ -670,6 +690,19 @@ while($ac = $accounts_qry->fetch_assoc()){
         $('#subtotal').val(subtotal.toFixed(2));
         $('#tax_amount').val(total_tax.toFixed(2));
         $('#total').val(grand_total.toFixed(2));
+        update_tax_labels();
+    }
+
+    // Name the rate in the tax labels only when every line has the same one.
+    function update_tax_labels(){
+        var rates = [];
+        $('#items-table tbody tr.item-row .tax_rate').each(function(){
+            var r = parseFloat($(this).val()) || 0;
+            if($.inArray(r, rates) === -1) rates.push(r);
+        });
+        var one = rates.length === 1 ? rates[0] + '%' : '';
+        $('#tax_type option[value="exclusive"]').text(one ? 'Tax exclusive (' + one + ' VAT added)' : 'Tax exclusive (tax added)');
+        $('#tax_total_label').text(one && $('#tax_type').val() !== 'none' ? 'Total Tax (VAT ' + one + '):' : 'Total Tax:');
     }
 
     $(document).ready(function(){
@@ -835,6 +868,7 @@ while($ac = $accounts_qry->fetch_assoc()){
             $row.find('.product-select').empty().append(first_select_options).val('');
             $('#items-table tbody').append($row);
             init_item_select();
+            calculate_invoice_totals();
         });
 
         // Remove Row
@@ -881,7 +915,10 @@ while($ac = $accounts_qry->fetch_assoc()){
                     if(resp.status == 'success'){
                         alert_toast("Customer added successfully.", 'success');
                         $('#modal_quick_customer').modal('hide');
-                        setTimeout(function(){ location.reload(); }, 1000);
+                        // Select the new customer where we are: reloading would lose the invoice being typed.
+                        var name = $.trim(resp.name) + (resp.party_code ? ' (' + resp.party_code + ')' : '');
+                        $('#party_id').append(new Option(name, resp.id, true, true)).trigger('change');
+                        $('#form_quick_customer')[0].reset();
                     } else {
                         alert_toast(resp.msg || "Failed to save customer.", 'error');
                     }

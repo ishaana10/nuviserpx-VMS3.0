@@ -9,7 +9,7 @@ $env = $cfg['environment'] ?? 'sandbox';
 $uq = $conn->prepare("SELECT d.*, i.invoice_no, n.note_no, n.document_id FROM fiscal_documents d
     LEFT JOIN invoice_list i ON d.source_type = 'invoice' AND i.id = d.source_id AND i.tenant_id = d.tenant_id
     LEFT JOIN credit_notes n ON d.source_type = 'credit_note' AND n.id = d.source_id AND n.tenant_id = d.tenant_id
-    WHERE d.tenant_id = ? AND d.status <> 'signed' ORDER BY d.id DESC LIMIT 200");
+    WHERE d.tenant_id = ? AND d.status IN ('failed','pending') ORDER BY d.id DESC LIMIT 200");
 $unsigned = [];
 if ($uq) {
     $uq->bind_param('i', $tenant_id);
@@ -21,6 +21,7 @@ if ($uq) {
     <div class="card-header"><h3 class="card-title font-weight-bold"><i class="fas fa-microchip text-warning mr-2"></i> FRCS VMS connection</h3></div>
     <div class="card-body">
         <form id="vms-form" enctype="multipart/form-data" autocomplete="off">
+            <input type="hidden" name="for_tenant" value="<?= $tenant_id ?>">
             <div class="form-row">
                 <div class="form-group col-md-3"><label>Environment</label>
                     <select name="environment" class="form-control">
@@ -29,7 +30,7 @@ if ($uq) {
                     </select></div>
                 <div class="form-group col-md-9"><label>V-SDC address</label>
                     <input type="url" name="vsdc_url" class="form-control" value="<?= $h($cfg['vsdc_url'] ?? \App\Services\VmsSettingsService::SANDBOX_URL) ?>"></div>
-                <div class="form-group"><label>Accredited POS number</label>
+                <div class="form-group col-md-6"><label>Accredited POS number</label>
                     <input type="text" name="pos_number" class="form-control" maxlength="60" value="<?= $h($cfg['pos_number'] ?? '') ?>" placeholder="Accreditation number/version (leave blank until accredited)"></div>
             </div>
             <div class="form-row">
@@ -61,20 +62,23 @@ if ($uq) {
         <?php else: ?><p class="text-muted">Not read yet. Save the settings, then test the connection.</p><?php endif; ?>
 
         <h5 class="font-weight-bold border-top pt-3 mt-4">Waiting for FRCS</h5>
+        <p class="small text-muted">Anything FRCS has not signed stays in this queue and is tried again by itself: after 1, 5, 15, 30 and then every 60 minutes when FRCS cannot be reached, and every 6 hours when something needs fixing.
+            <?php if (!empty($cfg['queue_run_at'])): ?>The scheduled job last ran <?= $h($cfg['queue_run_at']) ?>.<?php else: ?><span class="text-danger">The scheduled job (cron/fiscal_retry.php) has not run yet. Until it does, the queue only moves while someone has the invoice list open.</span><?php endif; ?></p>
         <div class="table-responsive"><table class="table table-sm table-hover">
-            <thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Why</th><th>Attempts</th><th></th></tr></thead>
+            <thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Why</th><th>Attempts</th><th>Next try</th><th></th></tr></thead>
             <tbody>
             <?php foreach ($unsigned as $d): $invId = $d['source_type'] === 'invoice' ? (int)$d['source_id'] : (int)$d['document_id']; ?>
                 <tr>
                     <td><a href="./?page=invoices/view&id=<?= $invId ?>"><?= $h($d['invoice_no'] ?? $d['note_no'] ?? ('#' . $d['source_id'])) ?></a></td>
                     <td><?= $h($d['invoice_type'] . ' ' . $d['transaction_type']) ?></td>
-                    <td><span class="badge badge-<?= $d['status'] === 'pending' ? 'warning' : 'danger' ?>"><?= $h($d['status']) ?></span></td>
+                    <td><span class="badge badge-<?= (int)$d['needs_action'] ? 'danger' : 'warning' ?>"><?= (int)$d['needs_action'] ? 'Needs attention' : 'Queued' ?></span></td>
                     <td><?= $h($d['error_message']) ?></td>
                     <td><?= (int)$d['attempts'] ?></td>
+                    <td class="text-nowrap"><?= $h($d['next_retry_at'] ?? 'now') ?></td>
                     <td><button type="button" class="btn btn-xs btn-outline-primary vms-retry" data-id="<?= (int)$d['id'] ?>">Retry</button></td>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$unsigned): ?><tr><td colspan="6" class="text-center text-muted py-3">Everything sent to FRCS is signed.</td></tr><?php endif; ?>
+            <?php if (!$unsigned): ?><tr><td colspan="7" class="text-center text-muted py-3">Everything sent to FRCS is signed.</td></tr><?php endif; ?>
             </tbody>
         </table></div>
     </div>

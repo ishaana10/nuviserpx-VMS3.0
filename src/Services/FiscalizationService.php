@@ -48,6 +48,10 @@ class FiscalizationService
 
     public function save_tenant_vms_settings()
     {
+        // The page says which company it was opened for: a stale tab must not save into the one switched to since.
+        if ((int)($_POST['for_tenant'] ?? 0) !== $this->tenantId()) {
+            return self::reply(false, 'You have switched to another company since this page was opened. Reload the page and try again.');
+        }
         $pfx = self::upload('pfx');
         $ca = self::upload('ca_cer');
         if ($pfx === false || $ca === false) {
@@ -61,6 +65,7 @@ class FiscalizationService
         if ($problem !== null) {
             return self::reply(false, $problem);
         }
+        $this->fiscal()->makeDue($this->tenantId());
         $this->settings->log_audit('Saved VMS settings', 'VMS Integration', 'Environment ' . ($in['environment'] === 'production' ? 'production' : 'sandbox') . ', signing ' . ($in['enabled'] ? 'on' : 'off'));
         return self::reply(true, 'FRCS VMS settings saved.');
     }
@@ -69,6 +74,21 @@ class FiscalizationService
     {
         $why = $this->fiscal()->refreshTaxRates($this->tenantId());
         return $why === null ? self::reply(true, 'Connected to FRCS. Tax labels updated.') : self::reply(false, $why);
+    }
+
+    /**
+     * A few due documents of this company, started from the invoice list so the queue moves even where no cron job
+     * has been set up. Nobody waits for it.
+     */
+    public function run_fiscal_queue()
+    {
+        $t = $this->tenantId();
+        $fiscal = $this->fiscal();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();   // FRCS may be slow: do not hold up the user's other pages
+        }
+        $res = $fiscal->retryPending($t, 3, time() + 20);
+        return (string)json_encode(['status' => 'success', 'signed' => $res['signed'], 'left' => $res['left']]);
     }
 
     public function retry_fiscal_document()

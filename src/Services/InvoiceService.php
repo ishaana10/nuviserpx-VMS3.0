@@ -389,6 +389,12 @@ class InvoiceService
                 }
             }
 
+            if (in_array($tax_type ?? null, ['exclusive', 'inclusive', 'none'], true)
+                && ($kept = $this->conn->prepare('UPDATE invoice_list SET tax_type = ? WHERE id = ? AND tenant_id = ?'))) {
+                $kept->bind_param('sii', $tax_type, $invoice_id, $tenant_id);
+                $kept->execute();
+            }
+
             $resp['status'] = 'success';
             $resp['id'] = (int)$invoice_id;
             // Tell the customer on their portal once the invoice is out of draft (one notice per invoice, however often it is edited).
@@ -805,7 +811,7 @@ class InvoiceService
             if ($fiscal->outputProblem($tid, 'invoice', $id) !== null) {
                 return null;
             }
-            $signed = array_values(array_filter($fiscal->documents($tid, 'invoice', $id), fn ($d) => $d['status'] === 'signed'));
+            $signed = $fiscal->signedForInvoice($tid, $id);
             $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency, $signed);
             return ['name' => \App\Support\InvoicePdf::filename((string)$inv['invoice_no'], (string)($inv['party_name'] ?? '')), 'data' => $data];
         } catch (\Throwable $e) {

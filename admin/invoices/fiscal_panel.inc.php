@@ -12,6 +12,8 @@ $fq = $conn->query("SELECT id FROM credit_notes WHERE tenant_id = " . (int)$fisc
 foreach ($fq ? $fq->fetch_all(MYSQLI_ASSOC) : [] as $fn) {
     $fsets[] = ['credit_note', (int)$fn['id'], $fsvc->documents($fiscalTenant, 'credit_note', (int)$fn['id'])];
 }
+// Set-aside records of cancelled documents that were never signed are not shown.
+$fsets = array_map(static fn ($s) => [$s[0], $s[1], array_values(array_filter($s[2], static fn ($d) => $d['status'] !== 'void'))], $fsets);
 $fsets = array_filter($fsets, static fn ($s) => $s[2]);
 $funsigned = !empty($fiscalStaff) && !$fsvc->documents($fiscalTenant, 'invoice', $fiscalInvoiceId)
     && $fsvc->enabled($fiscalTenant) && $fsvc->outputProblem($fiscalTenant, 'invoice', $fiscalInvoiceId) !== null;

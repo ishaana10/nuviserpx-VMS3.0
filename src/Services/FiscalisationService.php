@@ -22,10 +22,19 @@ final class FiscalisationService
     /** Reference used for an original that was raised before fiscal signing. */
     private const PRE_FISCAL_REF = 'XXXXXXXX-XXXXXXXX-1';
 
+    /** Minutes to wait after each failed try when FRCS could not be reached; the last one repeats for ever. */
+    private const BACKOFF = [1, 5, 15, 30, 60];
+    /** A document that needs fixing is still tried now and then: the fix may be a setting, not the document. */
+    private const NEEDS_ACTION_MINUTES = 360;
+    /** After this many unanswered tries in a row, FRCS is taken to be down and the run stops. */
+    private const GIVE_UP_AFTER = 3;
+
     /** Test hook: replaces the network. */
     public static $transport = null;
 
     private bool $ratesTried = false;
+    /** Why the request could not be built will pass without anyone doing anything (FRCS down, the sale still queued). */
+    private bool $clearsByItself = false;
 
     public function __construct(private readonly mysqli $conn, private readonly int $userId = 0, private readonly string $cashier = '') {}
 
@@ -50,6 +59,17 @@ final class FiscalisationService
         $s->bind_param('isi', $tenantId, $sourceType, $sourceId);
         $s->execute();
         return $s->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+
+    /** Every signed receipt of an invoice and then of its credit notes, for printing. @return list<array<string,mixed>> */
+    public function signedForInvoice(int $tenantId, int $invoiceId): array
+    {
+        $docs = $this->documents($tenantId, 'invoice', $invoiceId);
+        $q = $this->conn->query('SELECT id FROM credit_notes WHERE tenant_id = ' . $tenantId . " AND note_type = 'credit' AND document_id = " . $invoiceId . ' ORDER BY id');
+        foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $n) {
+            array_push($docs, ...$this->documents($tenantId, 'credit_note', (int)$n['id']));
+        }
+        return array_values(array_filter($docs, static fn (array $d): bool => $d['status'] === 'signed'));
     }
 
     private function find(int $tenantId, string $type, int $id, string $invoiceType, string $txType, int $copyNo = 0): ?array
@@ -233,30 +253,123 @@ final class FiscalisationService
     }
 
     /** Retry everything unsigned for a company. @return array{signed:int,left:int} */
-    public function retryPending(int $tenantId, int $limit = 50): array
+    public function retryPending(int $tenantId, int $limit = 50, ?int $deadline = null): array
     {
         $out = ['signed' => 0, 'left' => 0];
         if (!$this->enabled($tenantId)) {
             return $out;
         }
-        $q = $this->conn->query('SELECT id FROM fiscal_documents WHERE tenant_id = ' . $tenantId . " AND status IN ('failed','pending') ORDER BY last_tried_at, id LIMIT " . $limit);
+        $q = $this->conn->query('SELECT id FROM fiscal_documents WHERE tenant_id = ' . $tenantId
+            . " AND status IN ('failed','pending') AND (next_retry_at IS NULL OR next_retry_at <= NOW()) ORDER BY last_tried_at, id LIMIT " . $limit);
         $retry = $q ? $q->fetch_all(MYSQLI_ASSOC) : [];
         // Issued invoices that never got as far as a record.
         $s = $this->conn->prepare("SELECT i.id FROM invoice_list i JOIN vms_settings v ON v.tenant_id = i.tenant_id
             WHERE i.tenant_id = ? AND i.status NOT IN ('draft','cancelled') AND i.date_created >= v.enabled_at
+              AND COALESCE(i.date_updated, i.date_created) <= NOW() - INTERVAL 2 MINUTE
               AND NOT EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.tenant_id = i.tenant_id AND f.source_type = 'invoice' AND f.source_id = i.id)
             ORDER BY i.id LIMIT ?");
         $s->bind_param('ii', $tenantId, $limit);
         $s->execute();
+        $work = [];
         foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
-            $d = $this->signInvoice($tenantId, (int)$r['id']);
-            $out[($d['status'] ?? '') === 'signed' ? 'signed' : 'left']++;
+            $work[] = ['invoice', (int)$r['id']];
         }
         foreach ($retry as $r) {
-            $d = $this->retry($tenantId, (int)$r['id']);
-            $out[($d['status'] ?? '') === 'signed' ? 'signed' : 'left']++;
+            $work[] = ['record', (int)$r['id']];
+        }
+        $unanswered = 0;
+        foreach ($work as [$kind, $id]) {
+            if ($unanswered >= self::GIVE_UP_AFTER || ($deadline !== null && time() >= $deadline)) {
+                break;
+            }
+            $d = $kind === 'invoice' ? $this->signInvoice($tenantId, $id) : $this->retry($tenantId, $id);
+            $signed = ($d['status'] ?? '') === 'signed';
+            $out[$signed ? 'signed' : 'left']++;
+            $unanswered = !$signed && $d && !(int)($d['needs_action'] ?? 0) ? $unanswered + 1 : 0;
         }
         return $out;
+    }
+
+    /** How many unsigned documents are due to be tried now. */
+    public function dueCount(int $tenantId): int
+    {
+        $q = $this->conn->query('SELECT COUNT(*) FROM fiscal_documents WHERE tenant_id = ' . $tenantId
+            . " AND status IN ('failed','pending') AND (next_retry_at IS NULL OR next_retry_at <= NOW())");
+        return $q ? (int)$q->fetch_row()[0] : 0;
+    }
+
+    /** Try everything waiting again at the next run, for example after the connection settings change. */
+    public function makeDue(int $tenantId): void
+    {
+        $this->conn->query('UPDATE fiscal_documents SET next_retry_at = NULL, retry_count = 0 WHERE tenant_id = ' . $tenantId . " AND status IN ('failed','pending')");
+    }
+
+    /**
+     * The FRCS state shown for each invoice in a list: signed, refunded, queued (will be retried by itself), action
+     * (someone has to fix something) or '' (no fiscal receipt applies). Credit notes count towards their invoice.
+     *
+     * @param list<array<string,mixed>> $invoices rows of invoice_list
+     * @return array<int,string>
+     */
+    public function invoiceStates(int $tenantId, array $invoices): array
+    {
+        $ids = array_map(static fn (array $r): int => (int)$r['id'], $invoices);
+        if (!$ids) {
+            return [];
+        }
+        $in = implode(',', $ids);
+        $q = $this->conn->query("SELECT IF(f.source_type = 'invoice', f.source_id, c.document_id) AS invoice_id, f.invoice_type, f.transaction_type, f.status, f.needs_action, f.total
+            FROM fiscal_documents f
+            LEFT JOIN credit_notes c ON f.source_type = 'credit_note' AND c.id = f.source_id AND c.tenant_id = f.tenant_id
+            WHERE f.tenant_id = {$tenantId} AND f.status <> 'void'
+              AND ((f.source_type = 'invoice' AND f.source_id IN ({$in})) OR (f.source_type = 'credit_note' AND c.document_id IN ({$in})))");
+        $docs = [];
+        foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $d) {
+            $docs[(int)$d['invoice_id']][] = $d;
+        }
+        $on = $this->enabled($tenantId);
+        $out = [];
+        foreach ($invoices as $inv) {
+            $id = (int)$inv['id'];
+            $state = '';
+            $waiting = null;
+            $sold = $back = 0.0;
+            foreach ($docs[$id] ?? [] as $d) {
+                if ($d['status'] === 'signed') {
+                    if ($d['invoice_type'] === 'normal') {
+                        $state = 'signed';
+                        $d['transaction_type'] === 'refund' ? $back += abs((float)$d['total']) : $sold += abs((float)$d['total']);
+                    }
+                } elseif ($d['invoice_type'] === 'normal' && ($on || $d['status'] === 'pending')) {
+                    $waiting = (int)$d['needs_action'] || $waiting === 'action' ? 'action' : 'queued';
+                }
+            }
+            if ($waiting === null && !isset($docs[$id]) && $on && !in_array($inv['status'], ['draft', 'cancelled'], true) && !$this->beforeGoLive($tenantId, $inv)) {
+                $waiting = 'queued';
+            }
+            if ($back > 0) {
+                $state = $sold > 0 && $back < $sold - 0.02 ? 'part' : 'refunded';
+            }
+            $out[$id] = $waiting ?? $state;
+        }
+        return $out;
+    }
+
+    /** SQL on invoice_list i for the list's FRCS filter; '' for an unknown value. */
+    public static function stateFilterSql(string $state): string
+    {
+        // Two lookups, each on an index: an OR across the join would read every fiscal record for every invoice.
+        $doc = static fn (string $extra): string => "(EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.tenant_id = i.tenant_id AND f.source_type = 'invoice' AND f.source_id = i.id AND f.invoice_type = 'normal' AND {$extra})
+            OR EXISTS (SELECT 1 FROM credit_notes c JOIN fiscal_documents f ON f.tenant_id = c.tenant_id AND f.source_type = 'credit_note' AND f.source_id = c.id
+                WHERE c.tenant_id = i.tenant_id AND c.note_type = 'credit' AND c.document_id = i.id AND f.invoice_type = 'normal' AND {$extra}))";
+        $unrecorded = "(i.status NOT IN ('draft','cancelled') AND i.date_created >= (SELECT v.enabled_at FROM vms_settings v WHERE v.tenant_id = i.tenant_id AND v.enabled = 1)
+            AND NOT EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.tenant_id = i.tenant_id AND f.source_type = 'invoice' AND f.source_id = i.id))";
+        return match ($state) {
+            'signed' => ' AND ' . $doc("f.status = 'signed'") . ' AND NOT ' . $doc("f.status IN ('failed','pending')"),
+            'queued' => ' AND (' . $doc("f.status IN ('failed','pending') AND f.needs_action = 0") . " OR {$unrecorded})",
+            'action' => ' AND ' . $doc("f.status IN ('failed','pending') AND f.needs_action = 1"),
+            default  => '',
+        };
     }
 
     /**
@@ -264,13 +377,14 @@ final class FiscalisationService
      */
     private function sign(int $tenantId, string $type, int $id, string $invoiceType, string $txType, int $copyNo, callable $build): ?array
     {
-        $lock = $this->conn->real_escape_string("fiscal:{$tenantId}:{$type}:{$id}");
+        $lock = $this->conn->real_escape_string('fiscal:' . substr(md5((string)($this->conn->query('SELECT DATABASE()')->fetch_row()[0] ?? '')), 0, 8) . ":{$tenantId}:{$type}:{$id}");
         $got = $this->conn->query("SELECT GET_LOCK('{$lock}', 45)");
         if (!$got || (int)$got->fetch_row()[0] !== 1) {
             return $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
         }
         try {
             $this->ratesTried = false;
+            $this->clearsByItself = false;
             $doc = $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo)
                 ?? $this->open($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
             if (!$doc || in_array($doc['status'], ['signed', 'void'], true)) {
@@ -278,19 +392,24 @@ final class FiscalisationService
             }
             $docId = (int)$doc['id'];
             $this->conn->query('UPDATE fiscal_documents SET last_tried_at = NOW() WHERE id = ' . $docId);
+            // A suspended or deleted company sends nothing. What it issues stays held until it is signed.
+            $gone = $this->conn->query('SELECT 1 FROM tenants WHERE id = ' . $tenantId . ' AND (delete_flag <> 0 OR status <> 1)');
+            if ($gone && $gone->num_rows > 0) {
+                return $this->record($docId, $doc['status'], 'This company is suspended, so nothing is sent to FRCS for it.', true);
+            }
             $env = (string)((new VmsSettingsService($this->conn))->get($tenantId)['environment'] ?? '');
             if ($doc['status'] === 'pending' && $doc['environment'] !== '' && $doc['environment'] !== $env) {
-                return $this->record($docId, 'pending', "This was sent to the FRCS {$doc['environment']} environment. Switch back to it to find out what happened.");
+                return $this->record($docId, 'pending', "This was sent to the FRCS {$doc['environment']} environment. Switch back to it to find out what happened.", true);
             }
             $client = (new VmsSettingsService($this->conn))->client($tenantId, self::$transport);
             if (is_string($client)) {
-                return $this->record($docId, $doc['status'], $client);
+                return $this->record($docId, $doc['status'], $client, true);
             }
             // Sent before without an answer: ask FRCS what happened rather than signing twice.
             if ($doc['status'] === 'pending') {
                 $found = $client->lookup($doc['request_id']);
                 if (!$found['ok']) {
-                    return $this->record($docId, 'pending', $found['message']);
+                    return $this->record($docId, 'pending', $found['message'], self::needsAction($found));
                 }
                 if (!empty($found['data']['invoiceNumber'])) {
                     return $this->succeed($docId, $found['data']);
@@ -306,7 +425,7 @@ final class FiscalisationService
                 $body = $build();
             }
             if (!is_array($body)) {
-                return $this->record($docId, 'failed', is_string($body) ? $body : 'The request could not be built.');
+                return $this->record($docId, 'failed', is_string($body) ? $body : 'The request could not be built.', !$this->willClearByItself());
             }
             $json = (string)json_encode($body, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
             $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'pending', request_json = ?, environment = ?, attempts = attempts + 1, error_message = NULL WHERE id = ?");
@@ -321,7 +440,7 @@ final class FiscalisationService
             if (str_contains($res['message'], '2310')) {   // invalid tax label: the rates held are out of date
                 $this->conn->query('UPDATE vms_settings SET tax_rates_at = NULL WHERE tenant_id = ' . $tenantId);
             }
-            return $this->record($docId, $res['uncertain'] ? 'pending' : 'failed', $res['message']);
+            return $this->record($docId, $res['uncertain'] ? 'pending' : 'failed', $res['message'], !$res['uncertain'] && self::needsAction($res));
         } finally {
             $this->conn->query("SELECT RELEASE_LOCK('{$lock}')");
         }
@@ -337,11 +456,26 @@ final class FiscalisationService
         return $this->find($tenantId, $type, $id, $invoiceType, $txType, $copyNo);
     }
 
-    private function record(int $docId, string $status, string $message): ?array
+    private function willClearByItself(): bool
+    {
+        return $this->clearsByItself;
+    }
+
+    /** Unreachable, busy or broken at FRCS's end clears by itself; anything FRCS refused does not. */
+    private static function needsAction(array $result): bool
+    {
+        $status = (int)($result['status'] ?? 0);
+        return !($status === 0 || $status === 408 || $status === 429 || $status >= 500 || ($status >= 200 && $status < 300));
+    }
+
+    private function record(int $docId, string $status, string $message, bool $needsAction = false): ?array
     {
         $message = mb_substr($message, 0, 1000);
-        $s = $this->conn->prepare('UPDATE fiscal_documents SET status = ?, error_message = ? WHERE id = ?');
-        $s->bind_param('ssi', $status, $message, $docId);
+        $tried = (int)($this->byId($docId)['retry_count'] ?? 0);
+        $wait = $needsAction ? self::NEEDS_ACTION_MINUTES : self::BACKOFF[min($tried, count(self::BACKOFF) - 1)];
+        $flag = $needsAction ? 1 : 0;
+        $s = $this->conn->prepare('UPDATE fiscal_documents SET status = ?, error_message = ?, needs_action = ?, retry_count = retry_count + 1, next_retry_at = NOW() + INTERVAL ? MINUTE WHERE id = ?');
+        $s->bind_param('ssiii', $status, $message, $flag, $wait, $docId);
         $s->execute();
         return $this->byId($docId);
     }
@@ -352,10 +486,17 @@ final class FiscalisationService
         $time = (string)($data['sdcDateTime'] ?? '');
         $total = (float)($data['totalAmount'] ?? 0);
         $json = (string)json_encode($data, JSON_UNESCAPED_UNICODE);
-        $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'signed', sdc_invoice_number = ?, sdc_time = ?, total = ?, response_json = ?, error_message = NULL WHERE id = ?");
+        $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'signed', sdc_invoice_number = ?, sdc_time = ?, total = ?, response_json = ?, error_message = NULL, needs_action = 0, next_retry_at = NULL WHERE id = ?");
         $s->bind_param('ssdsi', $no, $time, $total, $json, $docId);
         $s->execute();
-        return $this->byId($docId);
+        $d = $this->byId($docId);
+        if ($d && $d['source_type'] === 'invoice' && $d['transaction_type'] === 'sale') {
+            // Credit notes waiting for this sale can go now.
+            $t = (int)$d['tenant_id'];
+            $this->conn->query("UPDATE fiscal_documents SET next_retry_at = NULL, needs_action = 0, retry_count = 0 WHERE tenant_id = {$t} AND status = 'failed' AND source_type = 'credit_note'
+                AND source_id IN (SELECT id FROM credit_notes WHERE tenant_id = {$t} AND document_id = " . (int)$d['source_id'] . ')');
+        }
+        return $d;
     }
 
     private function byId(int $docId): ?array
@@ -503,6 +644,7 @@ final class FiscalisationService
         }
         $orig = $this->find($tenantId, 'invoice', (int)$inv['id'], 'normal', 'sale');
         if ($orig && $orig['status'] !== 'signed') {
+            $this->clearsByItself = $orig['status'] === 'pending' || !(int)$orig['needs_action'];
             return 'Sign the original invoice first.';
         }
         $body = $this->base($tenantId, (string)$note['note_no'], $inv['party_tin'] ?? '');
@@ -568,6 +710,7 @@ final class FiscalisationService
         }
         $res = $client->status();
         if (!$res['ok']) {
+            $this->clearsByItself = !self::needsAction($res);
             return $res['message'];
         }
         $labels = self::labels($res['data']['currentTaxRates'] ?? []);

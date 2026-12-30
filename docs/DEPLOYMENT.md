@@ -64,6 +64,7 @@ With `AUTO_MIGRATE=0` (the default for new installs) web requests never change t
 0  6 * * *  php /var/www/nuviserpx/cron/invoice_overdue_sweep.php
 0  7 * * *  php /var/www/nuviserpx/cron/payment_reminders.php
 *  * * * *  php /var/www/nuviserpx/cron/webhook_worker.php
+*/5 * * * *  php /var/www/nuviserpx/cron/fiscal_retry.php
 # Nightly backup, 02:30
 30 2 * * *  php /var/www/nuviserpx/bin/backup.php >> /var/log/nuviserpx-backup.log 2>&1
 # Monthly restore drill, 1st of the month 03:30

@@ -28,14 +28,30 @@ if (!$conn) {
     exit(1);
 }
 
-$tenants = $conn->query("SELECT t.id FROM tenants t INNER JOIN vms_settings v ON v.tenant_id = t.id WHERE t.delete_flag = 0 AND t.status = 1 AND v.enabled = 1");
+// One run at a time: a slow FRCS must not stack runs on top of each other.
+$lock = $conn->query("SELECT GET_LOCK(CONCAT('fiscal_retry:', DATABASE()), 0)");
+if (!$lock || (int)$lock->fetch_row()[0] !== 1) {
+    exit(0);
+}
+// The company served longest ago goes first, and each gets its own share of time, so one cannot starve the rest.
+$tenants = $conn->query("SELECT t.id FROM tenants t INNER JOIN vms_settings v ON v.tenant_id = t.id WHERE t.delete_flag = 0 AND t.status = 1 AND v.enabled = 1 ORDER BY v.queue_run_at, t.id");
+$end = time() + 240;
 $exit = 0;
 foreach ($tenants ? $tenants->fetch_all(MYSQLI_ASSOC) : [] as $t) {
-    $res = (new \App\Services\FiscalisationService($conn))->retryPending((int)$t['id']);
-    if ($res['signed'] || $res['left']) {
-        echo "[fiscal_retry] tenant {$t['id']}: {$res['signed']} signed, {$res['left']} still waiting\n";
+    if (time() >= $end) {
+        break;
     }
-    if ($res['left']) {
+    $conn->query('UPDATE vms_settings SET queue_run_at = NOW(), updated_at = updated_at WHERE tenant_id = ' . (int)$t['id']);
+    try {
+        $res = (new \App\Services\FiscalisationService($conn))->retryPending((int)$t['id'], 50, min($end, time() + 45));
+        if ($res['signed'] || $res['left']) {
+            echo "[fiscal_retry] tenant {$t['id']}: {$res['signed']} signed, {$res['left']} still waiting\n";
+        }
+        if ($res['left']) {
+            $exit = 1;
+        }
+    } catch (\Throwable $e) {   // one company's fault must not stop the others
+        error_log('[fiscal_retry] tenant ' . (int)$t['id'] . ': ' . $e->getMessage());
         $exit = 1;
     }
 }

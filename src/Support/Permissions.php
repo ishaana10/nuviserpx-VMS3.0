@@ -619,6 +619,7 @@ final class Permissions
         'test_vms_connection'      => ['settings_manage'],
         'retry_fiscal_document'    => ['invoices', 'edit'],
         'issue_fiscal_copy'        => ['invoices', 'edit'],
+        'run_fiscal_queue'         => ['invoices', 'edit'],
         // API keys / webhooks / workflows
         'save_api_key'          => ['api_keys_manage'],
         'delete_api_key'        => ['api_keys_manage'],

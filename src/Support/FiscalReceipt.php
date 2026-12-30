@@ -49,6 +49,12 @@ final class FiscalReceipt
             }
         }
 
+        // FRCS asks for the buyer's signature on a copy of a refund.
+        if (($doc['invoice_type'] ?? '') === 'copy' && ($doc['transaction_type'] ?? '') === 'refund') {
+            $lines[] = ['', false];
+            $lines[] = ['Buyer signature: _______________________', false];
+        }
+
         // The QR code belongs just before the closing "==== END OF ... ====" line.
         $qrAt = count($lines);
         for ($i = count($lines) - 1; $i > 0; $i--) {
@@ -68,7 +74,7 @@ final class FiscalReceipt
             'qr_at'    => $qrAt,
             'qr'       => $qr !== false && str_starts_with($qr, 'GIF8') ? $qr : null,
             'url'      => preg_match('#^https://\S+$#i', $url) ? $url : '',
-            'messages' => $messages !== '' && !str_contains($text, $messages) ? $messages : '',
+            'messages' => $messages !== '' && strcasecmp($messages, 'Success') !== 0 && !str_contains($text, $messages) ? $messages : '',
         ];
     }
 

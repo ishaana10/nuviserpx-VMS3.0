@@ -205,14 +205,14 @@ class MigrationRunner
 
     private function lock(int $wait): bool
     {
-        $r = $this->conn->query("SELECT GET_LOCK('" . self::LOCK . "', " . max(0, $wait) . ")");
+        $r = $this->conn->query("SELECT GET_LOCK(CONCAT('" . self::LOCK . ":', MD5(IFNULL(DATABASE(), ''))), " . max(0, $wait) . ")");
         $row = $r ? $r->fetch_row() : null;
         return $row !== null && (int)$row[0] === 1;
     }
 
     private function unlock(): void
     {
-        @$this->conn->query("SELECT RELEASE_LOCK('" . self::LOCK . "')");
+        @$this->conn->query("SELECT RELEASE_LOCK(CONCAT('" . self::LOCK . ":', MD5(IFNULL(DATABASE(), ''))))");
     }
 
     /**

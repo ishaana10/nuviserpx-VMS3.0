@@ -17,8 +17,17 @@
 				$nv_show = isset($_GET['show']) && is_string($_GET['show']) ? $_GET['show'] : '';
 				$nv_filter = \App\Services\InvoiceService::statusFilterSql($nv_show);
 				if ($nv_filter === '') { $nv_show = ''; }
-				$qry = $conn->query("SELECT i.*, p.name as party_name, p.party_code from `invoice_list` i inner join `party_list` p on i.party_id = p.id where i.tenant_id = '{$tenant_id}'{$nv_filter} order by i.id desc " . \App\Support\ListWindow::limitSql());
-				$nv_has_rows = $qry && $qry->num_rows > 0;
+				// FRCS state: shown to companies that sign, or have signed, with FRCS.
+				$nv_fiscal = \App\Support\Features::vms() ? new \App\Services\FiscalisationService($conn) : null;
+				$nv_frcs_on = $nv_fiscal && ($nv_fiscal->enabled((int)$tenant_id) || (($nv_any = $conn->query("SELECT 1 FROM fiscal_documents WHERE tenant_id = " . (int)$tenant_id . " LIMIT 1")) && $nv_any->num_rows > 0));
+				$nv_frcs = $nv_frcs_on && isset($_GET['frcs']) && is_string($_GET['frcs']) ? $_GET['frcs'] : '';
+				$nv_frcs_filter = \App\Services\FiscalisationService::stateFilterSql($nv_frcs);
+				if ($nv_frcs_filter === '') { $nv_frcs = ''; }
+				$qry = $conn->query("SELECT i.*, p.name as party_name, p.party_code from `invoice_list` i inner join `party_list` p on i.party_id = p.id where i.tenant_id = '{$tenant_id}'{$nv_filter}{$nv_frcs_filter} order by i.id desc " . \App\Support\ListWindow::limitSql());
+				$nv_rows = $qry ? $qry->fetch_all(MYSQLI_ASSOC) : [];
+				$nv_has_rows = (bool)$nv_rows;
+				$nv_states = $nv_frcs_on ? $nv_fiscal->invoiceStates((int)$tenant_id, $nv_rows) : [];
+				$nv_state_badges = ['signed' => ['success', 'Signed'], 'refunded' => ['secondary', 'Refunded'], 'part' => ['info', 'Part refunded'], 'queued' => ['warning', 'Queued'], 'action' => ['danger', 'Needs attention']];
 				$nv_show_options = ['' => 'All invoices', 'draft' => 'Draft (not posted)', 'posted' => 'Posted (unpaid, part paid or paid)', 'unpaid' => 'Unpaid', 'partially_paid' => 'Partially paid', 'paid' => 'Paid', 'cancelled' => 'Cancelled'];
 			?>
 			<?php $nv_missing = $_settings->can_access('invoices_edit') ? \App\Services\InvoiceService::missingFromLedger($conn, (int)$tenant_id) : []; ?>
@@ -52,10 +61,18 @@
 						<option value="<?= htmlspecialchars($nv_k) ?>"<?= $nv_show === $nv_k ? ' selected' : '' ?>><?= htmlspecialchars($nv_label) ?></option>
 					<?php endforeach; ?>
 				</select>
-				<?php if($nv_show !== ''): ?><a href="./?page=invoices" class="btn btn-sm btn-outline-secondary">Clear</a><?php endif; ?>
+				<?php if($nv_frcs_on): ?>
+				<label for="frcs" class="mr-2 ml-2 font-weight-bold">FRCS</label>
+				<select name="frcs" id="frcs" class="form-control form-control-sm mr-2" onchange="this.form.submit()">
+					<?php foreach(['' => 'Any', 'signed' => 'Signed', 'queued' => 'Queued for retry', 'action' => 'Needs attention'] as $nv_k => $nv_label): ?>
+						<option value="<?= $nv_k ?>"<?= $nv_frcs === $nv_k ? ' selected' : '' ?>><?= $nv_label ?></option>
+					<?php endforeach; ?>
+				</select>
+				<?php endif; ?>
+				<?php if($nv_show !== '' || $nv_frcs !== ''): ?><a href="./?page=invoices" class="btn btn-sm btn-outline-secondary">Clear</a><?php endif; ?>
 			</form>
-			<?php if(!$nv_has_rows && $nv_show !== ''): ?>
-				<div class="alert alert-light border">No <?= htmlspecialchars(strtolower($nv_show_options[$nv_show])) ?> invoices.</div>
+			<?php if(!$nv_has_rows && ($nv_show !== '' || $nv_frcs !== '')): ?>
+				<div class="alert alert-light border">No invoices match this filter.</div>
 			<?php elseif(!$nv_has_rows): ?>
 				<div class="nv-empty">
 					<div class="nv-empty-icon"><i class="fas fa-file-invoice"></i></div>
@@ -75,6 +92,7 @@
 					<col width="10%">
 					<col width="8%">
 					<col width="8%">
+					<?php if($nv_frcs_on): ?><col width="8%"><?php endif; ?>
 					<col width="5%">
 				</colgroup>
 				<thead>
@@ -88,13 +106,14 @@
 						<th>Balance Due</th>
 						<th>Posting</th>
 						<th>Status</th>
+						<?php if($nv_frcs_on): ?><th>FRCS</th><?php endif; ?>
 						<th>Action</th>
 					</tr>
 				</thead>
 				<tbody>
 					<?php
 					$i = 1;
-						while($row = $qry->fetch_assoc()):
+						foreach($nv_rows as $row):
 							$nv_overdue_days = 0;
 							if(!empty($row['due_date']) && $row['balance'] > 0 && in_array($row['status'], ['unpaid','partially_paid'], true)){
 								$nv_due = new DateTime($row['due_date']);
@@ -137,6 +156,9 @@
                                     <?php echo strtoupper(str_replace('_', ' ', $row['status'])) ?>
                                 </span>
                             </td>
+							<?php if($nv_frcs_on): $nv_b = $nv_state_badges[$nv_states[(int)$row['id']] ?? ''] ?? null; ?>
+							<td class="text-center"><?php if($nv_b): ?><a href="./?page=invoices/view&id=<?= (int)$row['id'] ?>" class="badge badge-<?= $nv_b[0] ?> px-2 py-1"><?= $nv_b[1] ?></a><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
+							<?php endif; ?>
 							<td align="center">
 								 <button type="button" class="btn btn-flat p-1 btn-default btn-sm dropdown-toggle dropdown-icon" data-toggle="dropdown">
 							Action
@@ -163,13 +185,22 @@
 				                  </div>
 							</td>
 						</tr>
-					<?php endwhile; ?>
+					<?php endforeach; ?>
 				</tbody>
 			</table>
 			<?php endif; ?>
 		</div>
 	</div>
 </div>
+<?php if($nv_frcs_on && $_settings->can_access('invoices_edit') && $nv_fiscal->enabled((int)$tenant_id) && ($nv_fiscal->dueCount((int)$tenant_id) > 0 || in_array('queued', $nv_states, true))): ?>
+<script>
+	// Move the FRCS retry queue along in the background; say so only when something got signed.
+	$(function(){
+		$.ajax({ url: _base_url_ + 'classes/Master.php?f=run_fiscal_queue', method: 'POST', dataType: 'json',
+			success: function(r){ if (r && r.signed > 0) { alert_toast(r.signed + ' waiting document(s) now signed by FRCS. Reload to see.', 'success'); } } });
+	});
+</script>
+<?php endif; ?>
 <script>
 	$(document).ready(function(){
 		$('.delete_data').click(function(){
@@ -209,7 +240,7 @@
 		});
 		if($('#list').length) $('#list').dataTable({
 			columnDefs: [
-					{ orderable: false, targets: [9] }
+					{ orderable: false, targets: [-1] }
 			],
 			order: [0, 'asc']
 		});

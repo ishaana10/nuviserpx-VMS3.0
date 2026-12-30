@@ -627,6 +627,14 @@ class Master extends DBConnection
         return $this->container->make(\App\Services\FiscalizationService::class)->retry_fiscal_document();
     }
 
+    public function run_fiscal_queue()
+    {
+        if (!\App\Support\Features::vms()) {
+            return json_encode(['status' => 'failed', 'msg' => \App\Support\Features::REFUSED]);
+        }
+        return $this->container->make(\App\Services\FiscalizationService::class)->run_fiscal_queue();
+    }
+
     public function issue_fiscal_copy()
     {
         if (!\App\Support\Features::vms()) {
@@ -1688,6 +1696,11 @@ if ($action !== 'none' && $_SERVER['REQUEST_METHOD'] === 'POST'
 }
 if ($action !== 'none' && !in_array($action, \App\Support\Permissions::PUBLIC_ACTIONS, true)) {
     $_settings->require_login();
+    // These carry no CSRF token on a GET, so a link must not be able to run them.
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && in_array($action, ['save_tenant_vms_settings', 'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy', 'run_fiscal_queue'], true)) {
+        http_response_code(405);
+        exit((string)json_encode(['status' => 'failed', 'msg' => 'This action must be sent as a POST request.']));
+    }
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_settings->require_csrf();
     }
@@ -1758,7 +1771,7 @@ $allowed_actions = [
     'terminate_session', 'approve_payroll_run', 'reject_payroll_run', 'approve_payroll_remittance',
     'reject_payroll_remittance', 'pay_payroll_salaries', 'reverse_payroll_payment', 'remit_payroll_liability',
     'reverse_payroll_remittance', 'cancel_retro_pay', 'apply_retro_pay', 'save_tenant_vms_settings',
-    'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy',
+    'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy', 'run_fiscal_queue',
     'save_platform_invoice', 'record_platform_payment', 'void_platform_invoice',
 ];
 
