@@ -14,3 +14,8 @@ maintenance.flag
 
 # Written by the installer on a real install - never commit it (a committed copy makes fresh clones skip the wizard)
 install/installed.lock
+
+# VMS certificates hold private keys - never commit them
+uploads/vms/
+*.pfx
+*.p12

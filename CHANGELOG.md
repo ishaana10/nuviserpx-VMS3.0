@@ -3,6 +3,10 @@
 All notable changes to Nuvis ERPX. Versions are stamped automatically on each
 release build (see `src/Support/AppVersion.php`); dates are Fiji time.
 
+## [3.2.0] - 2026-12-30
+
+- Start of the VMS 3.0 line, copied from Nuvis ERPX 2.0.351. FRCS VMS is still switched off.
+
 ## [Unreleased] - 2026-12-03
 
 ### Demo walkthrough fixes
