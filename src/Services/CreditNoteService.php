@@ -180,6 +180,12 @@ class CreditNoteService
 
     /* --------------------------------- issue ---------------------------------- */
 
+    private function fiscal(): FiscalisationService
+    {
+        $name = trim((string)$this->settings->userdata('firstname') . ' ' . (string)$this->settings->userdata('lastname'));
+        return new FiscalisationService($this->conn, (int)$this->settings->userdata('id'), $name);
+    }
+
     private function tenantId(): int
     {
         return (int)$this->settings->active_tenant_id();
@@ -548,6 +554,9 @@ class CreditNoteService
 
         $this->settings->log_audit("Raised {$kind} note", 'Credit notes', "{$noteNo} against {$doc['doc_no']}: net {$n}, tax {$tx}, total {$tt}. {$reason}");
         $msg = "{$label} {$noteNo} raised for " . number_format($total, 2) . '.';
+        if ($kind === self::CREDIT && ($signed = $this->fiscal()->signCreditNote($t, $noteId))) {
+            $msg .= $signed['status'] === 'signed' ? " FRCS refund: {$signed['sdc_invoice_number']}." : ' Not yet signed by FRCS: ' . $signed['error_message'];
+        }
         $this->settings->set_flashdata('success', $msg);
         return json_encode(['status' => 'success', 'msg' => $msg, 'id' => $noteId]);
     }
@@ -569,6 +578,9 @@ class CreditNoteService
         $need = $n['note_type'] === self::CREDIT ? 'invoices_edit' : 'purchases_edit';
         if (!$this->settings->can_access($need)) {
             return $this->fail('You do not have permission to void this note.');
+        }
+        if ($n['note_type'] === self::CREDIT && ($locked = $this->fiscal()->lockProblem($t, 'credit_note', $id))) {
+            return $this->fail($locked);
         }
         $tbl = $n['note_type'] === self::CREDIT ? 'invoice_list' : 'vendor_bill_list';
         $dq = $this->conn->query("SELECT total, paid_amount, credited_amount FROM {$tbl} WHERE id = " . (int)$n['document_id'] . " AND tenant_id = {$t}")->fetch_assoc();
@@ -618,6 +630,9 @@ class CreditNoteService
         $u->execute();
         $this->conn->commit();
 
+        if ($n['note_type'] === self::CREDIT) {
+            $this->fiscal()->voidUnsigned($t, 'credit_note', $id);
+        }
         $this->settings->log_audit('Voided note', 'Credit notes', "{$n['note_no']} voided; reversed by {$res['code']}.");
         $msg = "Note {$n['note_no']} voided and its ledger entry reversed." . $stockNote;
         $this->settings->set_flashdata('success', $msg);

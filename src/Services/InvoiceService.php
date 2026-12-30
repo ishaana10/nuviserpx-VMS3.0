@@ -16,6 +16,13 @@ class InvoiceService
         private readonly SystemSettings $settings
     ) {}
 
+    /** Fiscal signing for the signed-in company (does nothing unless it is switched on). */
+    private function fiscal(): FiscalisationService
+    {
+        $name = trim((string)$this->settings->userdata('firstname') . ' ' . (string)$this->settings->userdata('lastname'));
+        return new FiscalisationService($this->conn, (int)$this->settings->userdata('id'), $name);
+    }
+
     public function saveInvoice(array $post): string
     {
         $id = $post['id'] ?? null;
@@ -125,6 +132,11 @@ class InvoiceService
             $total = $calc['total'];
         }
 
+        // FRCS works tax out on the discounted price; a discount taken off after tax would leave the books' VAT higher.
+        if (!$isCancel && $discount > 0 && $tax_amount > 0 && ($post['status'] ?? '') !== 'draft' && $this->fiscal()->enabled((int)$tenant_id)) {
+            return json_encode(['status' => 'failed', 'msg' => 'With fiscal signing on, give discounts on the lines, not on the invoice total.']);
+        }
+
         // Get party details
         $party_qry = $this->conn->query("SELECT * FROM `party_list` WHERE id = '{$party_id}' AND tenant_id = '{$tenant_id}'");
         if (!$party_qry || $party_qry->num_rows == 0) {
@@ -165,6 +177,9 @@ class InvoiceService
             // Cancelling is its own action: it reverses the invoice in the ledger and returns its stock.
             if ($status === InvoiceStatus::CANCELLED->value) {
                 return $this->cancelInvoice((int)$id, (int)$tenant_id, $cur);
+            }
+            if ($locked = $this->fiscal()->lockProblem((int)$tenant_id, 'invoice', (int)$id)) {
+                return json_encode(['status' => 'failed', 'msg' => $locked]);
             }
             $wasForeign = !empty($cur['currency']);
             $hasSettlement = (float)($cur['paid_amount'] ?? 0) + (float)($cur['credited_amount'] ?? 0) > 0;
@@ -355,8 +370,11 @@ class InvoiceService
                     $i_pid = (int)($stockLines[$k]['product_id'] ?? 0);
                     $i_cost = ($i_pid > 0 && isset($stockCosts[$i_pid]) && $i_qty > 0) ? number_format((float)$stockCosts[$i_pid], 4, '.', '') : null;
 
+                    $i_label = preg_match('/^\S{1,10}$/u', (string)($post['item_tax_label'][$k] ?? '')) ? "'" . $this->conn->real_escape_string((string)$post['item_tax_label'][$k]) . "'" : 'NULL';
+
                     $item_sql = "INSERT INTO `invoice_items` SET
 						`invoice_id` = '{$invoice_id}',
+						`tax_label` = {$i_label},
 						`product_id` = " . ($i_pid > 0 ? $i_pid : 'NULL') . ",
 						`unit_cost` = " . ($i_cost !== null ? "'{$i_cost}'" : 'NULL') . ",
 						`item_name` = '{$i_name}',
@@ -381,6 +399,16 @@ class InvoiceService
                 \App\Services\NotificationService::safely($this->conn, fn ($n) => $n->invoiceIssued((int)$tenant_id, (int)$party_id, (int)$invoice_id, $storedNo, (float)$total));
             }
             $resp['msg'] = empty($id) ? " Invoice created successfully." : " Invoice updated successfully.";
+            if (isset($post['fiscal_payment_type']) && is_string($post['fiscal_payment_type']) && isset(FiscalisationService::PAYMENT_TYPES[$post['fiscal_payment_type']])) {
+                $paid = $this->conn->prepare('UPDATE invoice_list SET fiscal_payment_type = ? WHERE id = ? AND tenant_id = ?');
+                $paid->bind_param('sii', $post['fiscal_payment_type'], $invoice_id, $tenant_id);
+                $paid->execute();
+            }
+            // Signed after the invoice is saved: a failure leaves it saved, unsigned and not printable until retried.
+            if ($status !== 'draft' && ($signed = $this->fiscal()->signInvoice((int)$tenant_id, (int)$invoice_id))) {
+                $resp['fiscal'] = ['status' => $signed['status'], 'number' => $signed['sdc_invoice_number']];
+                $resp['msg'] .= $signed['status'] === 'signed' ? " Signed by FRCS: {$signed['sdc_invoice_number']}." : ' Not yet signed by FRCS: ' . $signed['error_message'];
+            }
             $this->settings->set_flashdata('success', $resp['msg']);
             $this->settings->log_audit(empty($id) ? 'Created invoice' : 'Updated invoice', 'Invoices', "{$invoice_no}: total " . number_format((float)$total, 2) . ", status {$status}.");
 
@@ -485,6 +513,15 @@ class InvoiceService
         if ($problem = self::cancelProblem((float)$cur['paid_amount'], (float)$cur['credited_amount'])) {
             return json_encode(['status' => 'failed', 'msg' => $problem]);
         }
+        // Find out about an unanswered signing first: a signed invoice needs a fiscal refund.
+        foreach ($this->fiscal()->documents($tenantId, 'invoice', $id) as $d) {
+            if ($d['status'] === 'pending') {
+                $d = $this->fiscal()->retry($tenantId, (int)$d['id']);
+                if (($d['status'] ?? '') === 'pending') {
+                    return json_encode(['status' => 'failed', 'msg' => 'FRCS may have signed this invoice and cannot be reached to confirm. Try again shortly.']);
+                }
+            }
+        }
         $date = date('Y-m-d');
         if ($lockMsg = \App\Services\PeriodLockService::guard($this->conn, $tenantId, $date)) {
             return json_encode(['status' => 'failed', 'msg' => $lockMsg]);
@@ -514,6 +551,10 @@ class InvoiceService
         $this->settings->log_audit('Cancelled invoice', 'Invoices', (string)$cur['invoice_no']);
         $this->emit(\App\Support\IntegrationEvents::INVOICE_CANCELLED, ['invoice_id' => $id, 'invoice_no' => $cur['invoice_no'], 'total' => 0], $tenantId);
         $msg = ' Invoice cancelled and reversed.' . $warning;
+        $this->fiscal()->voidUnsigned($tenantId, 'invoice', $id);
+        if ($refund = $this->fiscal()->refundInvoice($tenantId, $id)) {
+            $msg .= $refund['status'] === 'signed' ? " FRCS refund: {$refund['sdc_invoice_number']}." : ' The FRCS refund is not yet signed: ' . $refund['error_message'];
+        }
         $this->settings->set_flashdata('success', $msg);
         return json_encode(['status' => 'success', 'id' => $id, 'msg' => $msg]);
     }
@@ -669,6 +710,9 @@ class InvoiceService
         if ($problem = self::deleteProblem((string)$inv['status'], (float)$inv['paid_amount'], (float)$inv['credited_amount'])) {
             return json_encode(['status' => 'failed', 'msg' => $problem]);
         }
+        if ($locked = $this->fiscal()->lockProblem((int)$tenant_id, 'invoice', $id)) {
+            return json_encode(['status' => 'failed', 'msg' => $locked]);
+        }
         $isDraft = $inv['status'] === 'draft';
         if ($isDraft) {
             // A draft never counted, but it still has a journal row and possibly stock: tidy both.
@@ -689,6 +733,7 @@ class InvoiceService
         // A cancelled invoice's journal was reversed when it was cancelled; both stay in the ledger as the record.
         (new DeliveryService($this->conn, $this->settings))->releaseInvoice($id);
 
+        $this->fiscal()->voidUnsigned((int)$tenant_id, 'invoice', $id);
         $del = $this->conn->query("DELETE FROM `invoice_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'");
         if ($del) {
             $resp['status'] = 'success';
@@ -756,7 +801,12 @@ class InvoiceService
 
             $tmpl = \App\Support\TenantDocFormat::template($this->conn, $tid);
             $customer = ['name' => $inv['party_name'], 'party_code' => $inv['party_code'], 'address' => $inv['party_address'], 'tin' => $inv['party_tin'], 'email' => $inv['party_email']];
-            $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency);
+            $fiscal = new FiscalisationService($this->conn);
+            if ($fiscal->outputProblem($tid, 'invoice', $id) !== null) {
+                return null;
+            }
+            $signed = array_values(array_filter($fiscal->documents($tid, 'invoice', $id), fn ($d) => $d['status'] === 'signed'));
+            $data = \App\Support\InvoicePdf::render($inv, $items, $customer, $brand, $tmpl, $currency, $signed);
             return ['name' => \App\Support\InvoicePdf::filename((string)$inv['invoice_no'], (string)($inv['party_name'] ?? '')), 'data' => $data];
         } catch (\Throwable $e) {
             error_log('[invoice-pdf] ' . $e->getMessage());
@@ -787,6 +837,10 @@ class InvoiceService
             return json_encode(['status' => 'failed', 'msg' => 'No email address found for this customer. Please specify an email address.']);
         }
 
+        if ($wait = $this->fiscal()->outputProblem((int)$tenant_id, 'invoice', (int)$id)) {
+            return json_encode(['status' => 'failed', 'msg' => $wait]);
+        }
+
         $items_qry = $this->conn->query("SELECT * FROM `invoice_items` WHERE invoice_id = '{$id}'");
         $items = [];
         if ($items_qry) {
@@ -797,8 +851,13 @@ class InvoiceService
 
         $sys_info = \App\Support\TenantDocFormat::emailInfo($this->settings->tenant_branding(), (string)$this->settings->base_currency(), (string)$this->settings->currency_tag());
 
-        // PDF copy built in memory and attached; if it cannot be built the email still goes out without it.
-        $send = Emailer::send_invoice_email($email_to, $invoice, $items, $sys_info, $this->pdf($id));
+        // PDF copy built in memory and attached; if it cannot be built the email still goes out without it, except
+        // for a fiscal invoice, where the PDF carries the FRCS receipt.
+        $pdf = $this->pdf($id);
+        if ($pdf === null && $this->fiscal()->documents((int)$tenant_id, 'invoice', (int)$id)) {
+            return json_encode(['status' => 'failed', 'msg' => 'The fiscal receipt could not be built, so the invoice was not sent.']);
+        }
+        $send = Emailer::send_invoice_email($email_to, $invoice, $items, $sys_info, $pdf);
         if ($send) {
             return json_encode(['status' => 'success', 'msg' => "Invoice #{$invoice['invoice_no']} sent successfully to {$email_to}."]);
         } else {

@@ -22,7 +22,7 @@ check('filename safe', P::filename('../a b/INV#1') === 'Invoice-a-b-INV-1.pdf' &
 
 $svc = file_get_contents("$root/src/Services/InvoiceService.php");
 check('service pdf() is tenant-scoped', (bool)preg_match('~function pdf\(.*?i\.tenant_id = \?~s', $svc));
-check('email attaches the PDF', strpos($svc, 'send_invoice_email($email_to, $invoice, $items, $sys_info, $this->pdf($id))') !== false);
+check('email attaches the PDF', strpos($svc, '$pdf = $this->pdf($id);') !== false && strpos($svc, 'send_invoice_email($email_to, $invoice, $items, $sys_info, $pdf)') !== false);
 $em = file_get_contents("$root/classes/Emailer.php");
 check('invoice email accepts pdf', strpos($em, 'send_invoice_email($to, $invoice, $items, $sys_info = [], $pdf = null)') !== false && strpos($em, 'application/pdf') !== false);
 $ep = file_get_contents("$root/admin/invoices/invoice_pdf.php");

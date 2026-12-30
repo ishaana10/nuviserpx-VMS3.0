@@ -4,142 +4,107 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-/** FRCS VMS fiscalisation: settings, SDC ping, simulation, certificates. Moved verbatim out of Master. */
+/** FRCS VMS actions: connection settings, tax labels, retrying a signature and issuing a fiscal copy. */
 class FiscalizationService
 {
     private \mysqli $conn;
     private \SystemSettings $settings;
-    private \App\Core\Container $container;
 
     public function __construct(\mysqli $conn, \SystemSettings $settings)
     {
         $this->conn = $conn;
         $this->settings = $settings;
-        $this->container = \App\Core\Container::getInstance();
+    }
+
+    private function tenantId(): int
+    {
+        return (int)$this->settings->active_tenant_id();
+    }
+
+    private function fiscal(): FiscalisationService
+    {
+        $name = trim((string)$this->settings->userdata('firstname') . ' ' . (string)$this->settings->userdata('lastname'));
+        return new FiscalisationService($this->conn, (int)$this->settings->userdata('id'), $name);
+    }
+
+    private static function reply(bool $ok, string $msg): string
+    {
+        return (string)json_encode(['status' => $ok ? 'success' : 'failed', 'msg' => $msg], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /** An uploaded certificate's bytes; null when none was chosen, false when the upload is not usable. */
+    private static function upload(string $field): string|false|null
+    {
+        $f = $_FILES[$field] ?? null;
+        if (!is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            return null;
+        }
+        // Read straight from PHP's upload area: the certificate is only ever stored encrypted in the database.
+        if ($f['error'] !== UPLOAD_ERR_OK || !is_string($f['tmp_name']) || !is_uploaded_file($f['tmp_name']) || filesize($f['tmp_name']) > 102400) {
+            return false;
+        }
+        return (string)file_get_contents($f['tmp_name']);
     }
 
     public function save_tenant_vms_settings()
     {
-        $tenant_id = $this->settings->active_tenant_id();
-        require_once(base_app . 'src/Services/VmsService.php');
-        $vmsService = new \App\Services\VmsService($this->conn, $this->settings);
-
-        if ($vmsService->saveTenantVmsConfig($tenant_id, $_POST)) {
-            $this->settings->log_audit("Saved Tenant VMS v3.0 Settings", "VMS Integration", "Configured SDC URL & TIN for tenant #{$tenant_id}");
-            return json_encode(['status' => 'success', 'msg' => 'Tenant FRCS VMS v3.0 settings saved successfully.']);
+        $pfx = self::upload('pfx');
+        $ca = self::upload('ca_cer');
+        if ($pfx === false || $ca === false) {
+            return self::reply(false, 'The certificate file could not be uploaded. It must be under 100 KB.');
         }
-        return json_encode(['status' => 'failed', 'msg' => 'Failed to save tenant VMS settings.']);
+        $in = [];
+        foreach (['environment', 'vsdc_url', 'pfx_password', 'pac', 'enabled', 'pos_number'] as $k) {
+            $in[$k] = is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+        }
+        $problem = (new VmsSettingsService($this->conn))->save($this->tenantId(), $in, $pfx, $ca);
+        if ($problem !== null) {
+            return self::reply(false, $problem);
+        }
+        $this->settings->log_audit('Saved VMS settings', 'VMS Integration', 'Environment ' . ($in['environment'] === 'production' ? 'production' : 'sandbox') . ', signing ' . ($in['enabled'] ? 'on' : 'off'));
+        return self::reply(true, 'FRCS VMS settings saved.');
     }
 
-    public function test_sdc_ping()
+    public function test_vms_connection()
     {
-        if ($this->settings->userdata('type') != 1) {
-            return json_encode(['status' => 'failed', 'msg' => 'Access denied']);
-        }
-
-        $tenant_id = $this->settings->active_tenant_id();
-        require_once(base_app . 'src/Services/VmsService.php');
-        $vmsService = new \App\Services\VmsService($this->conn, $this->settings);
-        $config = $vmsService->getTenantVmsConfig($tenant_id);
-
-        $sdcUrl = $config['sdc_url'] ?? 'http://localhost:8088/api/v1/sdc';
-
-        $ch = curl_init($sdcUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-        $res = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($httpCode > 0 || str_contains($sdcUrl, 'localhost')) {
-            return json_encode(['status' => 'success', 'msg' => "SDC Server Ping OK! Target: {$sdcUrl} (HTTP Status: " . ($httpCode ?: 200) . ")"]);
-        }
-        return json_encode(['status' => 'failed', 'msg' => "Could not reach SDC Server at {$sdcUrl}."]);
+        $why = $this->fiscal()->refreshTaxRates($this->tenantId());
+        return $why === null ? self::reply(true, 'Connected to FRCS. Tax labels updated.') : self::reply(false, $why);
     }
 
-    public function simulate_vms_fiscalization()
+    public function retry_fiscal_document()
     {
-        if ($this->settings->userdata('type') != 1) {
-            return json_encode(['status' => 'failed', 'msg' => 'Access denied']);
+        $t = $this->tenantId();
+        $id = \App\Support\Input::int($_POST['id'] ?? 0);
+        $q = $this->conn->prepare('SELECT status FROM fiscal_documents WHERE id = ? AND tenant_id = ?');
+        $q->bind_param('ii', $id, $t);
+        $q->execute();
+        $cur = $q->get_result()->fetch_assoc();
+        if (!$cur) {
+            return self::reply(false, 'That fiscal record was not found.');
         }
-
-        $tenant_id = $this->settings->active_tenant_id();
-        require_once(base_app . 'src/Services/VmsService.php');
-        $vmsService = new \App\Services\VmsService($this->conn, $this->settings);
-
-        $rawJson = $_POST['payload_json'] ?? '';
-        $decoded = json_decode($rawJson, true);
-
-        if (!$decoded || !isset($decoded['InvoiceNumber'])) {
-            return json_encode(['status' => 'failed', 'msg' => 'Invalid VSDC Request JSON format.']);
+        // A 'pending' one can always be looked up: it blocks the invoice until FRCS has answered.
+        if ($cur['status'] !== 'pending' && !$this->fiscal()->enabled($t)) {
+            return self::reply(false, 'Fiscal signing is switched off for this company.');
         }
-
-        $dummyInvoice = [
-            'id' => 999,
-            'invoice_no' => $decoded['InvoiceNumber'],
-            'invoice_date' => date('Y-m-d'),
-            'total' => $decoded['Payments'][0]['Amount'] ?? 115.00
-        ];
-
-        $dummyItems = [
-            ['item_name' => $decoded['Items'][0]['Name'] ?? 'Sample Product', 'qty' => 1, 'unit_price' => 100, 'amount' => 115]
-        ];
-
-        $res = $vmsService->submitVsdcRequest($tenant_id, $dummyInvoice, $dummyItems);
-        if ($res['success']) {
-            return json_encode(['status' => 'success', 'msg' => 'VSDC Fiscalization Succeeded!', 'data' => $res]);
-        }
-        return json_encode(['status' => 'failed', 'msg' => $res['message'], 'data' => $res]);
+        return $this->outcome($this->fiscal()->retry($t, $id));
     }
 
-    public function upload_tenant_vsdc_cert()
+    public function issue_fiscal_copy()
     {
-        $tenant_id = $this->settings->active_tenant_id();
-
-        if (!isset($_FILES['p12_cert']) || $_FILES['p12_cert']['tmp_name'] == '') {
-            return json_encode(['status' => 'failed', 'msg' => 'Please select a valid PKCS#12 certificate file (.p12 or .pfx).']);
+        $type = ($_POST['source_type'] ?? '') === 'credit_note' ? 'credit_note' : 'invoice';
+        $d = $this->fiscal()->copy($this->tenantId(), $type, \App\Support\Input::int($_POST['id'] ?? 0));
+        if ($d === null) {
+            return self::reply(false, 'A copy can only be made of a signed document while fiscal signing is on.');
         }
-
-        $ext = strtolower(pathinfo($_FILES['p12_cert']['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, ['p12', 'pfx'])) {
-            return json_encode(['status' => 'failed', 'msg' => 'Invalid file type. Only .p12 or .pfx files allowed.']);
-        }
-
-        // A certificate holds a private key: random name, folder closed to the web, never world-writable.
-        $fname = 'uploads/vms/cert_tenant_' . (int)$tenant_id . '_' . bin2hex(random_bytes(12)) . '.' . $ext;
-        $dir_path = base_app . 'uploads/vms';
-        if (!is_dir($dir_path)) {
-            mkdir($dir_path, 0750, true);
-        }
-        if (!is_file($dir_path . '/.htaccess')) {
-            @file_put_contents($dir_path . '/.htaccess', "# Certificates: never served directly.\n<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Deny from all\n</IfModule>\n");
-        }
-
-        if (move_uploaded_file($_FILES['p12_cert']['tmp_name'], base_app . $fname)) {
-            $parsed = (new \App\Services\VmsService($this->conn, $this->settings))
-                ->parseCertificate(base_app . $fname, $_POST['cert_pass'] ?? '');
-            if (empty($parsed['success'])) {
-                @unlink(base_app . $fname);
-                return json_encode(['status' => 'failed', 'msg' => $parsed['message'] ?? 'Invalid certificate.']);
-            }
-
-            $c_name = $this->conn->real_escape_string($parsed['subject']);
-            $c_exp = $this->conn->real_escape_string($parsed['valid_to']);
-            $c_ser = $this->conn->real_escape_string($parsed['serial_number']);
-
-            $this->conn->query("
-                INSERT INTO `tenant_vsdc_certificates`
-                (`tenant_id`, `cert_name`, `p12_path`, `cert_expires_at`, `serial_number`, `status`)
-                VALUES ('{$tenant_id}', '{$c_name}', '{$fname}', '{$c_exp}', '{$c_ser}', 1)
-            ");
-
-            $this->settings->log_audit("Uploaded VSDC Certificate", "VMS Integration", "Uploaded PKCS#12 Certificate: {$c_name}");
-            return json_encode(['status' => 'success', 'msg' => 'Certificate successfully uploaded and validated.']);
-        }
-
-        return json_encode(['status' => 'failed', 'msg' => 'Failed to save certificate file.']);
+        return $this->outcome($d);
     }
 
-    /* Journal Actions */
-
+    private function outcome(?array $d): string
+    {
+        if (($d['status'] ?? '') === 'signed') {
+            $this->settings->log_audit('Signed with FRCS', 'VMS Integration', (string)$d['sdc_invoice_number']);
+            return self::reply(true, 'Signed by FRCS: ' . $d['sdc_invoice_number']);
+        }
+        return self::reply(false, 'Not signed by FRCS: ' . (string)($d['error_message'] ?? 'try again shortly.'));
+    }
 }

@@ -248,7 +248,9 @@ if ($method === 'POST') {
         'invoice_date' => $invoice_date, 'due_date' => $due_date,
     ]);
 
-    api_respond(201, [
+    $fiscal = $new_status === 'draft' ? null : (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, $inv_id);
+
+    api_respond(201, ($fiscal ? ['fiscal' => ['status' => $fiscal['status'], 'number' => $fiscal['sdc_invoice_number'], 'error' => $fiscal['error_message']]] : []) + [
         'status' => 'success',
         'message' => 'Invoice created successfully via API.',
         'invoice_id' => $inv_id,
@@ -279,6 +281,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
         }
     }
     if (empty($fields)) api_respond(400, ['status' => 'failed', 'message' => 'No updatable fields supplied.']);
+    if ($locked = (new \App\Services\FiscalisationService($conn))->lockProblem((int)$api_tenant_id, 'invoice', (int)$id)) {
+        api_respond(409, ['status' => 'failed', 'message' => $locked]);
+    }
 
     // Keep balance consistent if total changed
     if (array_key_exists('total', $input)) {
@@ -292,6 +297,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
     if ($conn->error) { \App\Support\Db::log($conn); api_respond(500, ['status' => 'failed', 'message' => 'Update failed.']); }
 
     $updated = inv_fetch($conn, $api_tenant_id, $id);
+    if (($inv['status'] ?? '') === 'draft' && ($updated['status'] ?? '') !== 'draft') {
+        (new \App\Services\FiscalisationService($conn))->signInvoice((int)$api_tenant_id, (int)$id);
+    }
 
     // Releasing a draft makes it visible to the customer: tell them once.
     if (($inv['status'] ?? '') === 'draft' && in_array($updated['status'] ?? '', \App\Support\CustomerPortal::INVOICE_STATUSES, true)) {
@@ -316,6 +324,9 @@ if ($method === 'DELETE') {
     $inv = inv_fetch($conn, $api_tenant_id, $id);
     if (!$inv) api_respond(404, ['status' => 'not_found', 'message' => 'Invoice not found.']);
 
+    if ($locked = (new \App\Services\FiscalisationService($conn))->lockProblem((int)$api_tenant_id, 'invoice', (int)$id)) {
+        api_respond(409, ['status' => 'failed', 'message' => $locked]);
+    }
     if (!empty($inv['journal_id'])) {
         $conn->query("DELETE FROM `journal_entries` WHERE id = '" . (int)$inv['journal_id'] . "' AND tenant_id = '{$api_tenant_id}'");
     }

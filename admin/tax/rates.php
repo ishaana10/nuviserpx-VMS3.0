@@ -7,6 +7,8 @@ require_once __DIR__ . '/../../config.php';
 
 $taxSvc = new \App\Services\TaxService($conn, $_settings);
 $codes = $taxSvc->codes();
+$vms = \App\Support\Features::vms();
+$frcsLabels = $vms ? (new \App\Services\FiscalisationService($conn))->taxRates((int)$_settings->active_tenant_id()) : [];
 $appliesLabel = ['both' => 'Sales and purchases', 'sale' => 'Sales only', 'purchase' => 'Purchases only'];
 ?>
 <div class="container-fluid py-3">
@@ -24,7 +26,7 @@ $appliesLabel = ['both' => 'Sales and purchases', 'sale' => 'Sales only', 'purch
     <div class="card border shadow-sm rounded-lg overflow-hidden">
         <div class="table-responsive">
             <table class="table table-hover mb-0">
-                <thead><tr><th>Name</th><th width="12%" class="text-right">Rate</th><th width="22%">Used on</th><th width="12%">Default</th><th width="14%" class="text-center">Action</th></tr></thead>
+                <thead><tr><th>Name</th><th width="12%" class="text-right">Rate</th><th width="22%">Used on</th><th width="12%">Default</th><?php if ($vms): ?><th width="10%">FRCS label</th><?php endif; ?><th width="14%" class="text-center">Action</th></tr></thead>
                 <tbody>
                 <?php foreach ($codes as $c): ?>
                     <tr>
@@ -32,13 +34,14 @@ $appliesLabel = ['both' => 'Sales and purchases', 'sale' => 'Sales only', 'purch
                         <td class="text-right"><?= rtrim(rtrim(number_format((float)$c['rate'], 4), '0'), '.') ?>%</td>
                         <td><?= $appliesLabel[$c['applies_to']] ?? '' ?></td>
                         <td><?= (int)$c['is_default'] ? '<span class="badge badge-success">Default</span>' : '' ?></td>
+                        <?php if ($vms): ?><td><?= htmlspecialchars((string)($c['fiscal_label'] ?? '')) ?></td><?php endif; ?>
                         <td class="text-center">
-                            <button type="button" class="btn btn-xs btn-outline-primary edit-rate" data-id="<?= (int)$c['id'] ?>" data-name="<?= htmlspecialchars($c['name'], ENT_QUOTES) ?>" data-rate="<?= htmlspecialchars((string)(float)$c['rate'], ENT_QUOTES) ?>" data-applies="<?= htmlspecialchars($c['applies_to'], ENT_QUOTES) ?>" data-default="<?= (int)$c['is_default'] ?>"><i class="fas fa-edit"></i></button>
+                            <button type="button" class="btn btn-xs btn-outline-primary edit-rate" data-id="<?= (int)$c['id'] ?>" data-name="<?= htmlspecialchars($c['name'], ENT_QUOTES) ?>" data-rate="<?= htmlspecialchars((string)(float)$c['rate'], ENT_QUOTES) ?>" data-applies="<?= htmlspecialchars($c['applies_to'], ENT_QUOTES) ?>" data-default="<?= (int)$c['is_default'] ?>"<?php if ($vms): ?> data-label="<?= htmlspecialchars((string)($c['fiscal_label'] ?? ''), ENT_QUOTES) ?>"<?php endif; ?>><i class="fas fa-edit"></i></button>
                             <button type="button" class="btn btn-xs btn-outline-danger delete-rate" data-id="<?= (int)$c['id'] ?>" data-name="<?= htmlspecialchars($c['name'], ENT_QUOTES) ?>"><i class="fas fa-trash"></i></button>
                         </td>
                     </tr>
                 <?php endforeach; ?>
-                <?php if (!$codes): ?><tr><td colspan="5" class="text-muted text-center py-4">No tax rates yet.</td></tr><?php endif; ?>
+                <?php if (!$codes): ?><tr><td colspan="<?= $vms ? 6 : 5 ?>" class="text-muted text-center py-4">No tax rates yet.</td></tr><?php endif; ?>
                 </tbody>
             </table>
         </div>
@@ -63,6 +66,12 @@ $appliesLabel = ['both' => 'Sales and purchases', 'sale' => 'Sales only', 'purch
                                 <option value="both">Sales and purchases</option><option value="sale">Sales only</option><option value="purchase">Purchases only</option>
                             </select></div>
                     </div>
+                    <?php if ($vms): ?>
+                    <div class="form-group"><label class="font-weight-bold">FRCS tax label</label>
+                        <input type="text" name="fiscal_label" id="tax_label" class="form-control" maxlength="10" list="frcs_labels" autocomplete="off">
+                        <datalist id="frcs_labels"><?php foreach ($frcsLabels as $l => $r): ?><option value="<?= htmlspecialchars((string)$l, ENT_QUOTES) ?>"><?= htmlspecialchars(($r['name'] ?? '') . ' ' . (float)($r['rate'] ?? 0) . '%') ?></option><?php endforeach; ?></datalist>
+                        <small class="text-muted">The label FRCS uses for this rate. Needed when more than one label has the same rate.</small></div>
+                    <?php endif; ?>
                     <div class="custom-control custom-checkbox">
                         <input type="checkbox" class="custom-control-input" name="is_default" id="tax_default" value="1">
                         <label class="custom-control-label" for="tax_default">Use as the default for new invoice and bill lines</label>
@@ -88,12 +97,12 @@ $(function () {
     };
     $('#btn_new_tax_rate').on('click', function () {
         $('#taxModalTitle').text('New tax rate'); $('#tax_id').val(0); $('#tax_name').val(''); $('#tax_rate').val('');
-        $('#tax_applies').val('both'); $('#tax_default').prop('checked', false); $('#modal_tax_rate').modal('show');
+        $('#tax_applies').val('both'); $('#tax_default').prop('checked', false);<?= $vms ? " $('#tax_label').val('');" : '' ?> $('#modal_tax_rate').modal('show');
     });
     $('.edit-rate').on('click', function () {
         var d = $(this).data();
         $('#taxModalTitle').text('Edit tax rate'); $('#tax_id').val(d.id); $('#tax_name').val(d.name); $('#tax_rate').val(d.rate);
-        $('#tax_applies').val(d.applies); $('#tax_default').prop('checked', Number(d['default']) === 1); $('#modal_tax_rate').modal('show');
+        $('#tax_applies').val(d.applies);<?= $vms ? " $('#tax_label').val($(this).attr('data-label'));" : '' ?> $('#tax_default').prop('checked', Number(d['default']) === 1); $('#modal_tax_rate').modal('show');
     });
     $('#form_tax_rate').on('submit', function (e) { e.preventDefault(); post('save_tax_code', $(this).serialize()); });
     $('.delete-rate').on('click', function () {

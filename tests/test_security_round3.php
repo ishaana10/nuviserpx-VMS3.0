@@ -13,8 +13,9 @@ $nav = file_get_contents($root . '/inc/navigation.php');
 check('legacy navigation does not echo ?page into JavaScript raw', strpos($nav, "'<?php echo isset(\$_GET['page'])") === false && strpos($nav, 'json_encode') !== false);
 
 $fs = file_get_contents($root . '/src/Services/FiscalizationService.php');
-check('certificate gets a random name', strpos($fs, "cert_tenant_' . (int)\$tenant_id . '_' . bin2hex(random_bytes(") !== false);
-check('certificate folder is closed to the web and not world-writable', strpos($fs, 'mkdir($dir_path, 0750') !== false && strpos($fs, 'Require all denied') !== false);
+check('an uploaded certificate is read from the upload area, never copied to disk', strpos($fs, 'is_uploaded_file(') !== false && strpos($fs, 'move_uploaded_file') === false && strpos($fs, 'file_put_contents') === false);
+$vs = file_get_contents($root . '/src/Services/VmsSettingsService.php');
+check('certificate, password and PAC are stored encrypted', substr_count($vs, 'Crypto::encrypt(') >= 3);
 $ht = file_get_contents($root . '/uploads/.htaccess');
 check('uploads/.htaccess refuses key and certificate files', preg_match('/p12\|pfx\|pem\|key/', $ht) === 1);
 

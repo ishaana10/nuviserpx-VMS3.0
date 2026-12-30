@@ -9,16 +9,15 @@ namespace App\Support;
  */
 final class Features
 {
-    /** FRCS VMS v3.0 integration: deferred to a later version. */
+    /** FRCS VMS integration: off unless the server's .env says VMS_ENABLED=1 (for testing before accreditation). */
     public static function vms(): bool
     {
-        return false;
+        return (getenv('VMS_ENABLED') ?: '') === '1';
     }
 
     /** Pages that belong to a feature that is switched off. */
     private const PAGES = [
         'settings/vms_settings'    => 'vms',
-        'developer/vms_inspector'  => 'vms',
     ];
 
     public static function pageAvailable(string $page): bool

@@ -616,9 +616,9 @@ final class Permissions
         'save_extrafield'       => ['settings_manage'],
         'delete_extrafield'     => ['settings_manage'],
         'save_tenant_vms_settings' => ['settings_manage'],
-        'upload_tenant_vsdc_cert'  => ['settings_manage'],
-        'test_sdc_ping'         => ['settings_manage'],
-        'simulate_vms_fiscalization' => ['settings_manage'],
+        'test_vms_connection'      => ['settings_manage'],
+        'retry_fiscal_document'    => ['invoices', 'edit'],
+        'issue_fiscal_copy'        => ['invoices', 'edit'],
         // API keys / webhooks / workflows
         'save_api_key'          => ['api_keys_manage'],
         'delete_api_key'        => ['api_keys_manage'],

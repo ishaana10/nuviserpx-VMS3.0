@@ -3,6 +3,18 @@ require_once(__DIR__ . '/../../config.php');
 
 $tenant_id = $_settings->active_tenant_id();
 $default_tax_rate = number_format((new \App\Services\TaxService($conn, $_settings))->defaultRate('sale'), 2, '.', '');
+// Fiscal signing: empty unless the company has it switched on.
+$fiscal = new \App\Services\FiscalisationService($conn);
+$fiscal_on = $fiscal->enabled((int)$_settings->active_tenant_id());
+$fiscal_labels = $fiscal_on ? $fiscal->taxRates((int)$_settings->active_tenant_id()) : [];
+$fiscal_select = static function (string $chosen) use ($fiscal_labels): string {
+    $h = '<select name="item_tax_label[]" class="form-control form-control-modern mt-1 fiscal-label" title="FRCS tax label"><option value="">FRCS label: auto</option>';
+    foreach ($fiscal_labels as $label => $r) {
+        $h .= '<option value="' . htmlspecialchars((string)$label) . '"' . ((string)$label === $chosen ? ' selected' : '') . '>'
+            . htmlspecialchars($label . ' - ' . $r['name'] . ' ' . (float)$r['rate'] . '%') . '</option>';
+    }
+    return $h . '</select>';
+};
 
 if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
     $inv_id_clean = intval($_GET['id']);
@@ -169,9 +181,14 @@ while($ac = $accounts_qry->fetch_assoc()){
             <a href="./?page=invoices" class="btn btn-sm btn-outline-secondary font-weight-bold mr-2">
                 <i class="fas fa-times mr-1"></i> Cancel / Skip
             </a>
+            <?php // With FRCS signing on, only the signed invoice is printed, never the edit form.
+            if (!(new \App\Services\FiscalisationService($conn))->enabled((int)$_settings->active_tenant_id())): ?>
             <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="window.print()">
                 <i class="fas fa-print mr-1"></i> Print Preview
             </button>
+            <?php else: ?>
+            <style>@media print { body * { visibility: hidden !important; } }</style>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -258,6 +275,19 @@ while($ac = $accounts_qry->fetch_assoc()){
                 </div>
             </div>
 
+            <?php if($fiscal_on): ?>
+            <div class="row mb-3">
+                <div class="col-md-3 form-group mb-0">
+                    <label for="fiscal_payment_type" class="form-label-custom">How it is paid (FRCS)</label>
+                    <select name="fiscal_payment_type" id="fiscal_payment_type" class="form-control form-control-modern">
+                        <?php foreach(['other' => 'On account / other', 'cash' => 'Cash', 'card' => 'Card', 'check' => 'Cheque', 'wire' => 'Bank transfer', 'voucher' => 'Voucher', 'mobile' => 'Mobile money'] as $k => $v): ?>
+                        <option value="<?= $k ?>" <?= ($fiscal_payment_type ?? 'other') === $k ? 'selected' : '' ?>><?= $v ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <!-- Line Items Table Section -->
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <h6 class="font-weight-bold text-navy m-0"><i class="fas fa-list mr-1"></i> Line Items</h6>
@@ -308,7 +338,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <td><input type="number" step="any" name="item_qty[]" class="form-control form-control-modern text-center calc-item qty" value="<?php echo $item['qty'] ?>" required></td>
                             <td><input type="number" step="any" name="item_price[]" class="form-control form-control-modern text-right calc-item price" value="<?php echo $item['unit_price'] ?>" required></td>
                             <td><input type="number" step="any" name="item_discount_pct[]" class="form-control form-control-modern text-center calc-item disc_pct" value="<?php echo number_format((float)($item['discount_pct'] ?? 0), 2, '.', '') ?>"></td>
-                            <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?php echo $item['tax_rate'] ?>"></td>
+                            <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?php echo $item['tax_rate'] ?>"><?php if($fiscal_on) echo $fiscal_select((string)($item['tax_label'] ?? '')); ?></td>
                             <td><input type="number" step="any" name="item_amount[]" class="form-control form-control-modern text-right amount bg-light font-weight-bold" value="<?php echo $item['amount'] ?>" readonly></td>
                             <td class="text-center align-middle"><button type="button" class="btn btn-xs btn-outline-danger remove_row"><i class="fas fa-trash"></i></button></td>
                         </tr>
@@ -333,7 +363,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <td><input type="number" step="any" name="item_qty[]" class="form-control form-control-modern text-center calc-item qty" value="1" required></td>
                             <td><input type="number" step="any" name="item_price[]" class="form-control form-control-modern text-right calc-item price" value="0.00" required></td>
                             <td><input type="number" step="any" name="item_discount_pct[]" class="form-control form-control-modern text-center calc-item disc_pct" value="0.00"></td>
-                            <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
+                            <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"><?php if($fiscal_on) echo $fiscal_select(''); ?></td>
                             <td><input type="number" step="any" name="item_amount[]" class="form-control form-control-modern text-right amount bg-light font-weight-bold" value="0.00" readonly></td>
                             <td class="text-center align-middle"><button type="button" class="btn btn-xs btn-outline-danger remove_row"><i class="fas fa-trash"></i></button></td>
                         </tr>
@@ -797,7 +827,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                 <td><input type="number" step="any" name="item_qty[]" class="form-control form-control-modern text-center calc-item qty" value="1" required></td>
                 <td><input type="number" step="any" name="item_price[]" class="form-control form-control-modern text-right calc-item price" value="0.00" required></td>
                 <td><input type="number" step="any" name="item_discount_pct[]" class="form-control form-control-modern text-center calc-item disc_pct" value="0.00"></td>
-                <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
+                <td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-modern text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"><?php if($fiscal_on) echo $fiscal_select(''); ?></td>
                 <td><input type="number" step="any" name="item_amount[]" class="form-control form-control-modern text-right amount bg-light font-weight-bold" value="0.00" readonly></td>
                 <td class="text-center align-middle"><button type="button" class="btn btn-xs btn-outline-danger remove_row"><i class="fas fa-trash"></i></button></td>
             </tr>`;

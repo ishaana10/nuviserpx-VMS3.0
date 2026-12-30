@@ -14,6 +14,11 @@ if (!$_settings->can_access('invoices_view')) {
     die('You do not have permission to view invoices.');
 }
 
+if (\App\Support\Features::vms() && ($hold = (new \App\Services\FiscalisationService($conn))->outputProblem((int)$_settings->active_tenant_id(), 'invoice', (int)($_GET['id'] ?? 0)))) {
+    http_response_code(409);
+    die(htmlspecialchars($hold));
+}
+
 $pdf = (new \App\Services\InvoiceService($conn, $_settings))->pdf((int)($_GET['id'] ?? 0));
 if ($pdf === null) {
     http_response_code(404);

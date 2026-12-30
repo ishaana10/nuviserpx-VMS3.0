@@ -15,7 +15,7 @@ ob_start();
      <?php require_once('inc/navigation.php') ?>
      <?php if($_settings->chk_flashdata('success')): ?>
       <script>
-        alert_toast("<?php echo $_settings->flashdata('success') ?>",'success')
+        alert_toast(<?php echo json_encode((string)$_settings->flashdata('success'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,'success')
       </script>
       <?php endif;?>    
      <?php $page = \App\Support\PageRoute::clean($_GET['page'] ?? null);  ?>
