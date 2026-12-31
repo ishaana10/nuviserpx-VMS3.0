@@ -159,8 +159,8 @@ class QuotationService
                 throw new \RuntimeException('The new version could not be created.');
             }
             $newId = (int)$this->conn->insert_id;
-            $cp = $this->conn->prepare("INSERT INTO sales_order_items (sales_order_id, product_id, item_name, description, qty, unit_price, tax_rate, tax_amount, amount)
-                SELECT ?, product_id, item_name, description, qty, unit_price, tax_rate, tax_amount, amount FROM sales_order_items WHERE sales_order_id = ?");
+            $cp = $this->conn->prepare("INSERT INTO sales_order_items (sales_order_id, product_id, item_name, description, qty, unit_price, tax_rate, tax_label, tax_amount, amount)
+                SELECT ?, product_id, item_name, description, qty, unit_price, tax_rate, tax_label, tax_amount, amount FROM sales_order_items WHERE sales_order_id = ?");
             $cp->bind_param('ii', $newId, $id);
             if (!$cp->execute()) {
                 throw new \RuntimeException('The quote lines could not be copied.');

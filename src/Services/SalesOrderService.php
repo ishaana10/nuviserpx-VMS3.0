@@ -233,6 +233,7 @@ class SalesOrderService
                     $i_qty = isset($item_qty[$k]) ? (float)$item_qty[$k] : 1.0;
                     $i_price = isset($item_price[$k]) ? (float)$item_price[$k] : 0.0;
                     $i_tax_rate = isset($item_tax_rate[$k]) ? (float)$item_tax_rate[$k] : 0.0;
+                    $i_label = preg_match('/^\S{1,10}$/u', (string)($_POST['item_tax_label'][$k] ?? '')) ? "'" . $this->conn->real_escape_string((string)$_POST['item_tax_label'][$k]) . "'" : 'NULL';
                     $i_tax_amt = round(($i_qty * $i_price) * ($i_tax_rate / 100), 2);
                     $i_amount = round(($i_qty * $i_price) + $i_tax_amt, 2);
 
@@ -244,6 +245,7 @@ class SalesOrderService
 						`qty` = '{$i_qty}',
 						`unit_price` = '{$i_price}',
 						`tax_rate` = '{$i_tax_rate}',
+						`tax_label` = {$i_label},
 						`tax_amount` = '{$i_tax_amt}',
 						`amount` = '{$i_amount}'";
                     $this->conn->query($item_sql);
@@ -332,7 +334,7 @@ class SalesOrderService
                 'notes'        => (string)$order['notes'],
                 'status'       => 'unpaid',
                 'stock_warehouse_id' => $wh,
-                'item_name' => [], 'item_desc' => [], 'item_qty' => [], 'item_price' => [], 'item_tax_rate' => [], 'product_id' => [],
+                'item_name' => [], 'item_desc' => [], 'item_qty' => [], 'item_price' => [], 'item_tax_rate' => [], 'item_tax_label' => [], 'product_id' => [],
             ];
             $lines = $this->conn->query("SELECT * FROM `sales_order_items` WHERE sales_order_id = '{$sales_order_id}' ORDER BY id");
             while ($lines && ($ln = $lines->fetch_assoc())) {
@@ -341,6 +343,7 @@ class SalesOrderService
                 $post['item_qty'][] = $ln['qty'];
                 $post['item_price'][] = $ln['unit_price'];
                 $post['item_tax_rate'][] = $ln['tax_rate'];
+                $post['item_tax_label'][] = (string)($ln['tax_label'] ?? '');
                 $post['product_id'][] = (int)$ln['product_id'] > 0 ? $ln['product_id'] : '';
             }
             $invoices = $this->container->make(\App\Services\InvoiceService::class);

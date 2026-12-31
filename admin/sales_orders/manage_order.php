@@ -40,6 +40,18 @@ $vat_rate = $default_tax > 0 ? $default_tax : 12.5;
 // Preload active product catalog for fast product select
 $products_qry = $conn->query("SELECT * FROM `product_list` WHERE tenant_id = '{$tenant_id}' AND delete_flag = 0 AND status = 1 AND is_sold = 1 ORDER BY name ASC");
 $products_data = [];
+// FRCS label on each line of a sales document (not purchase orders), when fiscal signing is on.
+$fiscal = new \App\Services\FiscalisationService($conn);
+$fiscal_labels = !$is_po && $fiscal->enabled((int)$tenant_id) ? $fiscal->taxRates((int)$tenant_id) : [];
+$fiscal_select = static function (string $chosen) use ($fiscal_labels): string {
+    if (!$fiscal_labels) return '';
+    $h = '<select name="item_tax_label[]" class="form-control form-control-sm rounded-0 mt-1 fiscal-label" title="FRCS tax label"><option value="">FRCS label: auto</option>';
+    foreach ($fiscal_labels as $label => $r) {
+        $h .= '<option value="' . htmlspecialchars((string)$label) . '"' . ((string)$label === $chosen ? ' selected' : '') . '>'
+            . htmlspecialchars($label . ' - ' . $r['name'] . ' ' . (float)$r['rate'] . '%') . '</option>';
+    }
+    return $h . '</select>';
+};
 while($p = $products_qry->fetch_assoc()){
     $products_data[$p['id']] = $p;
 }
@@ -175,7 +187,7 @@ while($p = $products_qry->fetch_assoc()){
 							</td>
 							<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="<?= $item['qty'] ?>" required></td>
 							<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="<?= $item['unit_price'] ?>" required></td>
-							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $item['tax_rate'] ?>"></td>
+							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $item['tax_rate'] ?>"><?= $fiscal_select((string)($item['tax_label'] ?? '')) ?></td>
 							<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="<?= $item['amount'] ?>" readonly></td>
 							<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 						</tr>
@@ -203,7 +215,7 @@ while($p = $products_qry->fetch_assoc()){
 							</td>
 							<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="1" required></td>
 							<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="0.00" required></td>
-							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
+							<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"><?= $fiscal_select('') ?></td>
 							<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="0.00" readonly></td>
 							<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 						</tr>
@@ -559,7 +571,7 @@ while($p = $products_qry->fetch_assoc()){
 				</td>
 				<td><input type="number" step="any" name="item_qty[]" class="form-control form-control-sm rounded-0 text-center calc-item qty" value="1" required></td>
 				<td><input type="number" step="any" name="item_price[]" class="form-control form-control-sm rounded-0 text-right calc-item price" value="0.00" required></td>
-				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"></td>
+				<td><input type="number" step="any" name="item_tax_rate[]" class="form-control form-control-sm rounded-0 text-center calc-item tax_rate" value="<?= $default_tax_rate ?>"><?= $fiscal_select('') ?></td>
 				<td><input type="number" step="any" name="item_amount[]" class="form-control form-control-sm rounded-0 text-right amount bg-light" value="0.00" readonly></td>
 				<td class="text-center align-middle"><button type="button" class="btn btn-xs btn-danger remove_row"><i class="fas fa-trash"></i></button></td>
 			</tr>`;

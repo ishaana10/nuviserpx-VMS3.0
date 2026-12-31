@@ -101,12 +101,12 @@ trait FiscalModes
         if (is_string($body)) {
             return $body;
         }
-        $q = $this->conn->query('SELECT i.item_name, i.qty, i.tax_rate, i.amount, p.barcode FROM sales_order_items i
+        $q = $this->conn->query('SELECT i.item_name, i.qty, i.tax_rate, i.tax_label, i.amount, p.barcode FROM sales_order_items i
             LEFT JOIN product_list p ON p.id = i.product_id AND p.tenant_id = ' . $tenantId . ' WHERE i.sales_order_id = ' . (int)$order['id'] . ' ORDER BY i.id');
         $untaxed = (float)$order['tax_amount'] == 0.0;
         $lines = [];
         foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $r) {
-            $lines[] = ['name' => (string)$r['item_name'], 'qty' => (float)$r['qty'], 'gross' => (float)$r['amount'], 'rate' => $untaxed ? 0.0 : (float)$r['tax_rate'], 'gtin' => (string)($r['barcode'] ?? '')];
+            $lines[] = ['name' => (string)$r['item_name'], 'qty' => (float)$r['qty'], 'gross' => (float)$r['amount'], 'rate' => $untaxed ? 0.0 : (float)$r['tax_rate'], 'label' => (string)$r['tax_label'], 'gtin' => (string)($r['barcode'] ?? '')];
         }
         $total = (float)$order['total'];
         if ($lines && abs(array_sum(array_column($lines, 'gross')) - (float)$order['discount'] - $total) > max(0.02, 0.006 * count($lines))) {
