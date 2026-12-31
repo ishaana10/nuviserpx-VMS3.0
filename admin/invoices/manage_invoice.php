@@ -135,6 +135,7 @@ while($ac = $accounts_qry->fetch_assoc()){
 @media (min-width: 768px) {
     #items-table { table-layout: fixed; min-width: 940px; }
     #items-table .select2-container { width: 100% !important; }
+    #items-table .qty, #items-table .disc_pct, #items-table .fiscal-label { padding-left: 4px; padding-right: 4px; }
 }
 
 /* Phones: each invoice line is a stacked card, so nothing scrolls sideways. */
