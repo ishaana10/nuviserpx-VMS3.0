@@ -164,6 +164,20 @@ final class VmsSettingsService
         return null;
     }
 
+    /**
+     * The POS number FRCS asks for on every fiscal document: accreditation number / software version.
+     * VMS_ACCREDITATION_NO in .env is the number FRCS gave NuvisERPX, the same for every company. Give it with a
+     * version ("80/3.0.0") to keep sending the accredited version after an update. Until then: what the company typed.
+     */
+    public static function posNumber(string $typed, string $invoiceNo): string
+    {
+        $no = trim((string)getenv('VMS_ACCREDITATION_NO'));
+        if ($no !== '') {
+            return str_contains($no, '/') ? $no : $no . '/' . \App\Support\AppVersion::get('version');
+        }
+        return trim($typed) !== '' ? trim($typed) : $invoiceNo;
+    }
+
     /** A client for this company, or an explanation of what is missing. */
     public function client(int $tenantId, ?callable $transport = null): VsdcClient|string
     {
