@@ -32,3 +32,16 @@ $ok = (new \App\Services\SalesOrderService($c, new SystemSettings()))->confirm_s
 $iid = (int)$c->query('SELECT invoice_id FROM sales_order_list WHERE id = ' . $oid)->fetch_row()[0];
 check('confirming carries the label to the invoice line', $ok && ($c->query("SELECT tax_label FROM invoice_items WHERE invoice_id = $iid")->fetch_row()[0] ?? null) === 'C');
 check('and the sale is signed with it', ($fake->lastBody()['items'][0]['labels'] ?? null) === ['C'] && $fake->lastBody()['invoiceType'] === 0);
+
+/* ---- billed from delivery notes ---- */
+$res = $save(['item_tax_label' => ['C']]);
+$d = (int)$c->query('SELECT MAX(id) FROM sales_order_list')->fetch_row()[0];
+$dn = new \App\Services\DeliveryService($c, new SystemSettings());
+$a = json_decode($dn->confirmForDelivery($d), true);
+$line = (int)$c->query("SELECT id FROM sales_order_items WHERE sales_order_id = $d")->fetch_row()[0];
+$b = json_decode($dn->createDelivery(['order_id' => (string)$d, 'delivery_date' => date('Y-m-d'), 'warehouse_id' => '', 'notes' => '', 'qty' => [$line => '1']]), true);
+$x = json_decode($dn->invoiceDelivered($d), true);
+$iid = (int)($x['id'] ?? 0);
+check('delivered goods are invoiced: ' . ($a['msg'] ?? '') . ' | ' . ($b['msg'] ?? '') . ' | ' . ($x['msg'] ?? ''), $iid > 0);
+check('the label reaches that invoice line', ($c->query("SELECT tax_label FROM invoice_items WHERE invoice_id = $iid")->fetch_row()[0] ?? null) === 'C');
+check('and it is signed with it', ($fake->lastBody()['items'][0]['labels'] ?? null) === ['C'] && $fake->lastBody()['invoiceType'] === 0);

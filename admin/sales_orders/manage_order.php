@@ -63,6 +63,7 @@ while($p = $products_qry->fetch_assoc()){
         .table-responsive { border: 0; }
         .btn-mobile-block { width: 100%; margin-bottom: 0.5rem; }
     }
+    #items-table .fiscal-label { min-width: 130px; } /* keep the FRCS label readable on a narrow screen */
 </style>
 
 <div class="card card-outline card-primary shadow-sm">
