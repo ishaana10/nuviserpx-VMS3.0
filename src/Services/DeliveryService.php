@@ -604,7 +604,7 @@ class DeliveryService
             'notes' => trim("From order {$o['order_no']}. " . (string)($o['notes'] ?? '')),
             'stock_by_delivery' => 1,
             'discount' => $discount,
-            'item_name' => [], 'item_desc' => [], 'item_qty' => [], 'item_price' => [], 'item_tax_rate' => [], 'product_id' => [],
+            'item_name' => [], 'item_desc' => [], 'item_qty' => [], 'item_price' => [], 'item_tax_rate' => [], 'item_tax_label' => [], 'product_id' => [],
         ];
         $sub = $tax = 0.0;
         foreach ($lines as $l) {
@@ -620,6 +620,7 @@ class DeliveryService
             $post['item_qty'][] = $qty;
             $post['item_price'][] = $l['unit_price'];
             $post['item_tax_rate'][] = $l['tax_rate'];
+            $post['item_tax_label'][] = (string)($l['tax_label'] ?? '');
             $post['product_id'][] = (int)$l['product_id'] > 0 ? $l['product_id'] : '';
         }
         $post['subtotal'] = round($sub, 2);
