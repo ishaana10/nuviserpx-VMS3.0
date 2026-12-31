@@ -647,7 +647,7 @@ final class FiscalisationService
         return mb_substr($name !== '' ? $name : 'System', 0, 50);
     }
 
-    private function base(int $tenantId, string $invoiceNo, ?string $tin): array|string
+    private function base(int $tenantId, string $invoiceNo, ?string $tin, ?string $costCenter = null): array|string
     {
         $body = [
             'dateAndTimeOfIssue' => date('c'),
@@ -663,6 +663,13 @@ final class FiscalisationService
                 return 'The customer TIN is longer than 20 characters.';
             }
             $body['buyerId'] = $tin;
+        }
+        $costCenter = trim((string)$costCenter);
+        if ($costCenter !== '') {
+            if ($tin === '') {
+                return 'A buyer cost centre needs the buyer TIN as well.';
+            }
+            $body['buyerCostCenterId'] = mb_substr($costCenter, 0, 50);
         }
         return $body;
     }
@@ -730,7 +737,7 @@ final class FiscalisationService
 
     private function invoiceRequest(int $tenantId, array $inv): array|string
     {
-        $body = $this->base($tenantId, (string)$inv['invoice_no'], $inv['party_tin'] ?? '');
+        $body = $this->base($tenantId, (string)$inv['invoice_no'], ($inv['buyer_tin'] ?? '') ?: ($inv['party_tin'] ?? ''), $inv['buyer_cost_center'] ?? '');
         if (is_string($body)) {
             return $body;
         }
@@ -777,7 +784,7 @@ final class FiscalisationService
             $this->clearsByItself = $orig['status'] === 'pending' || !(int)$orig['needs_action'];
             return 'Sign the original invoice first.';
         }
-        $body = $this->base($tenantId, (string)$note['note_no'], $inv['party_tin'] ?? '');
+        $body = $this->base($tenantId, (string)$note['note_no'], ($inv['buyer_tin'] ?? '') ?: ($inv['party_tin'] ?? ''), $inv['buyer_cost_center'] ?? '');
         if (is_string($body)) {
             return $body;
         }
@@ -883,6 +890,30 @@ final class FiscalisationService
     {
         $s = (new VmsSettingsService($this->conn))->get($tenantId);
         return (array)json_decode((string)($s['tax_rates_json'] ?? ''), true);
+    }
+
+    /**
+     * Why a sales line at this rate could never be signed, or null. Also null until FRCS's rates have been read once
+     * (by a signing, the connection test or the cron), so an outage never stops a sale. A rate already held is accepted
+     * without calling FRCS; only a line about to be refused may refresh stale rates first.
+     */
+    public function lineRateProblem(int $tenantId, float $rate, string $chosen = ''): ?string
+    {
+        $known = $this->taxRates($tenantId);
+        if (!$known || ($chosen === '' && array_filter($known, fn ($k) => abs($k['rate'] - $rate) < 0.005)
+            && !$this->ambiguousRate($tenantId, $rate))) {
+            return null;
+        }
+        $label = $this->labelForRate($tenantId, $rate, $chosen);
+        return is_string($label) ? null : $label['error'];
+    }
+
+    /** Tax codes at this rate that do not agree on one FRCS label, so the line has to say which. */
+    private function ambiguousRate(int $tenantId, float $rate): bool
+    {
+        $q = $this->conn->query('SELECT COUNT(DISTINCT fiscal_label) FROM tax_codes WHERE tenant_id = ' . $tenantId
+            . " AND delete_flag = 0 AND applies_to <> 'purchase' AND ROUND(rate, 2) = " . round($rate, 2));
+        return $q && (int)$q->fetch_row()[0] > 1;
     }
 
     /**

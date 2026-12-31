@@ -200,6 +200,16 @@ class TaxService
             $label = trim($post['fiscal_label']);
         }
 
+        // A sales rate FRCS does not have could never be signed.
+        if ($applies !== 'purchase' && \App\Support\Features::vms()) {
+            $fiscal = new FiscalisationService($this->conn);
+            if ($fiscal->enabled($t) && ($known = $fiscal->taxRates($t))
+                && !array_filter($known, fn ($k) => abs($k['rate'] - $rate) < 0.005)) {
+                $have = array_unique(array_map(fn ($k) => (float)$k['rate'] . '%', $known));
+                return $this->fail("FRCS has no tax rate of {$rate}%. Its rates are " . implode(', ', $have) . '.');
+            }
+        }
+
         $this->conn->begin_transaction();
         try {
             if ($default) {

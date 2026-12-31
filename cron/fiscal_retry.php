@@ -43,7 +43,13 @@ foreach ($tenants ? $tenants->fetch_all(MYSQLI_ASSOC) : [] as $t) {
     }
     $conn->query('UPDATE vms_settings SET queue_run_at = NOW(), updated_at = updated_at WHERE tenant_id = ' . (int)$t['id']);
     try {
-        $res = (new \App\Services\FiscalisationService($conn))->retryPending((int)$t['id'], 50, min($end, time() + 45));
+        $fiscal = new \App\Services\FiscalisationService($conn);
+        // Keep FRCS's tax rates current even on days with no sales.
+        $at = $conn->query('SELECT tax_rates_at < NOW() - INTERVAL 1 HOUR OR tax_rates_at IS NULL FROM vms_settings WHERE tenant_id = ' . (int)$t['id']);
+        if ($at && (int)($at->fetch_row()[0] ?? 0) === 1 && ($why = $fiscal->refreshTaxRates((int)$t['id'])) !== null) {
+            error_log('[fiscal_retry] tenant ' . (int)$t['id'] . ': tax rates not refreshed: ' . $why);
+        }
+        $res = $fiscal->retryPending((int)$t['id'], 50, min($end, time() + 45));
         if ($res['signed'] || $res['left']) {
             echo "[fiscal_retry] tenant {$t['id']}: {$res['signed']} signed, {$res['left']} still waiting\n";
         }

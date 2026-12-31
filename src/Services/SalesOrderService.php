@@ -121,6 +121,16 @@ class SalesOrderService
         if ($good_lines === 0) {
             return $fail('Add at least one item to the order.');
         }
+        $typeNow = $typeIn !== '' ? $typeIn : (string)$own['type'];
+        $fiscal = new FiscalisationService($this->conn);
+        if (!in_array($typeNow, ['po', 'purchase_order'], true) && $fiscal->enabled((int)$tenant_id)) {
+            foreach ((array)($item_name ?? []) as $k => $nm) {
+                if (trim((string)$nm) === '') continue;
+                if ($why = $fiscal->lineRateProblem((int)$tenant_id, (float)($item_tax_rate[$k] ?? 0), (string)($_POST['item_tax_label'][$k] ?? ''))) {
+                    return $fail($why);
+                }
+            }
+        }
         $disc_raw = trim((string)($discount ?? ''));
         if ($disc_raw !== '' && !$plain($disc_raw)) {
             return $fail('The discount must be a plain number of zero or more.');

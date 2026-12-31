@@ -318,6 +318,14 @@ while($ac = $accounts_qry->fetch_assoc()){
                         <?php endforeach; ?>
                     </select>
                 </div>
+                <div class="col-md-3 form-group mb-0">
+                    <label for="buyer_tin" class="form-label-custom">Buyer TIN (this sale)</label>
+                    <input type="text" name="buyer_tin" id="buyer_tin" maxlength="20" class="form-control form-control-modern" value="<?= htmlspecialchars((string)($buyer_tin ?? ''), ENT_QUOTES) ?>" placeholder="Customer's TIN if empty">
+                </div>
+                <div class="col-md-3 form-group mb-0">
+                    <label for="buyer_cost_center" class="form-label-custom">Buyer cost centre</label>
+                    <input type="text" name="buyer_cost_center" id="buyer_cost_center" maxlength="50" class="form-control form-control-modern" value="<?= htmlspecialchars((string)($buyer_cost_center ?? ''), ENT_QUOTES) ?>" placeholder="Optional">
+                </div>
                 <div class="col-md-6 form-group mb-0 d-none" id="split_box">
                     <label class="form-label-custom">Split payment</label>
                     <div id="split_rows">
