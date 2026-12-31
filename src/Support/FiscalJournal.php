@@ -11,7 +11,7 @@ namespace App\Support;
  */
 final class FiscalJournal
 {
-    private const META = '/^(Cashier|Cashier TIN|Buyer TIN|Buyer ID|Buyer\'s Cost Center|Cost Center|POS Number|POS Time|Ref No|Ref DT|Referent[^:]*|ESIR[^:]*):\s*(.*)$/i';
+    private const META = '/^(Cashier|Cashier TIN|Buyer|Buyer TIN|Buyer ID|Buyers Cost Center|Buyer\'s Cost Center|Cost Center|POS Number|POS Time|Ref No|Ref DT|Referent[^:]*|ESIR[^:]*):\s*(.*)$/i';
 
     /**
      * @return array{begin:string,header:list<string>,meta:list<array{0:string,1:string}>,type:string,
