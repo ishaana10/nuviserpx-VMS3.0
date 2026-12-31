@@ -143,7 +143,9 @@ class SalesOrderService
         if ($order_no === '' && $id !== '') {
             $order_no = (string)($this->conn->query("SELECT order_no FROM `sales_order_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_assoc()['order_no'] ?? '');
         }
-        if ($order_no !== '' && \App\Services\SequenceService::numberTaken($this->conn, (int)$tenant_id, 'sales_order_list', 'order_no', $order_no, (int)$id)) {
+        // Versions of a revised quote share a number, so an order keeping its own number is not a clash.
+        $kept = $id !== '' ? (string)($this->conn->query("SELECT order_no FROM `sales_order_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_assoc()['order_no'] ?? '') : '';
+        if ($order_no !== '' && $order_no !== $kept && \App\Services\SequenceService::numberTaken($this->conn, (int)$tenant_id, 'sales_order_list', 'order_no', $order_no, (int)$id)) {
             return json_encode(['status' => 'failed', 'msg' => "Order number {$order_no} is already used. Leave it blank to number it automatically."]);
         }
         if ($order_no === '') {
