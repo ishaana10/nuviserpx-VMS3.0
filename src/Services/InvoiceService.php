@@ -157,12 +157,31 @@ class InvoiceService
             return json_encode(['status' => 'failed', 'msg' => 'With fiscal signing on, give discounts on the lines, not on the invoice total.']);
         }
 
+        // The buyer's TIN and cost centre given at this sale.
+        $buyer_tin = is_string($post['buyer_tin'] ?? '') ? trim((string)($post['buyer_tin'] ?? '')) : '';
+        $buyer_cc = is_string($post['buyer_cost_center'] ?? '') ? trim((string)($post['buyer_cost_center'] ?? '')) : '';
+        if (mb_strlen($buyer_tin) > 20 || mb_strlen($buyer_cc) > 50) {
+            return json_encode(['status' => 'failed', 'msg' => 'The buyer TIN can be at most 20 characters and the cost centre 50.']);
+        }
+
         // Get party details
         $party_qry = $this->conn->query("SELECT * FROM `party_list` WHERE id = '{$party_id}' AND tenant_id = '{$tenant_id}'");
         if (!$party_qry || $party_qry->num_rows == 0) {
             return json_encode(['status' => 'failed', 'msg' => 'Selected Customer / Party not found.']);
         }
         $party = $party_qry->fetch_assoc();
+        if (!$isCancel && $this->fiscal()->enabled((int)$tenant_id)) {
+            if ($buyer_cc !== '' && $buyer_tin === '' && trim((string)($party['tin'] ?? '')) === '') {
+                return json_encode(['status' => 'failed', 'msg' => 'A buyer cost centre needs the buyer TIN as well.']);
+            }
+            foreach ((array)($item_name ?? []) as $k => $nm) {
+                if (trim((string)$nm) === '') continue;
+                $rate = (float)$tax_amount == 0.0 ? 0.0 : (float)($item_tax_rate[$k] ?? 0);   // "No tax" is signed at 0%
+                if ($why = $this->fiscal()->lineRateProblem((int)$tenant_id, $rate, (string)($post['item_tax_label'][$k] ?? ''))) {
+                    return json_encode(['status' => 'failed', 'msg' => $why]);
+                }
+            }
+        }
 
         // Numbering: the next number in the company's series when none is typed, and never a number already used.
         if ($invoice_no === '') {
@@ -430,6 +449,11 @@ class InvoiceService
                 $paid = $this->conn->prepare('UPDATE invoice_list SET fiscal_payment_type = ?, fiscal_payments = ? WHERE id = ? AND tenant_id = ?');
                 $paid->bind_param('ssii', $post['fiscal_payment_type'], $split, $invoice_id, $tenant_id);
                 $paid->execute();
+            }
+            if (isset($post['buyer_tin']) || isset($post['buyer_cost_center'])) {
+                $buyer = $this->conn->prepare("UPDATE invoice_list SET buyer_tin = NULLIF(?, ''), buyer_cost_center = NULLIF(?, '') WHERE id = ? AND tenant_id = ?");
+                $buyer->bind_param('ssii', $buyer_tin, $buyer_cc, $invoice_id, $tenant_id);
+                $buyer->execute();
             }
             if (empty($id) && $this->fromOrderId > 0) {
                 $this->conn->query('UPDATE invoice_list SET source_order_id = ' . $this->fromOrderId . ' WHERE id = ' . (int)$invoice_id . ' AND tenant_id = ' . (int)$tenant_id);
