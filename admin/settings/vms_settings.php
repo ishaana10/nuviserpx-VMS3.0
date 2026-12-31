@@ -31,7 +31,12 @@ if ($uq) {
                 <div class="form-group col-md-9"><label>V-SDC address</label>
                     <input type="url" name="vsdc_url" class="form-control" value="<?= $h($cfg['vsdc_url'] ?? \App\Services\VmsSettingsService::SANDBOX_URL) ?>"></div>
                 <div class="form-group col-md-6"><label>Accredited POS number</label>
+                    <?php if (trim((string)getenv('VMS_ACCREDITATION_NO')) !== ''): ?>
+                    <input type="text" class="form-control" value="<?= $h(\App\Services\VmsSettingsService::posNumber('', '')) ?>" readonly>
+                    <small class="text-muted">Set on the server. The same for every company.</small></div>
+                    <?php else: ?>
                     <input type="text" name="pos_number" class="form-control" maxlength="60" value="<?= $h($cfg['pos_number'] ?? '') ?>" placeholder="Accreditation number/version (leave blank until accredited)"></div>
+                    <?php endif; ?>
             </div>
             <div class="form-row">
                 <div class="form-group col-md-4"><label>Certificate (.pfx)</label>

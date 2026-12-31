@@ -655,7 +655,7 @@ final class FiscalisationService
             'invoiceType'        => self::INVOICE_TYPES['normal'],
             'transactionType'    => self::TRANSACTION_TYPES['sale'],
             // Once accredited this is the POS number; the ERP's own number until then.
-            'invoiceNumber'      => mb_substr(((string)((new VmsSettingsService($this->conn))->get($tenantId)['pos_number'] ?? '')) ?: $invoiceNo, 0, 60),
+            'invoiceNumber'      => mb_substr(VmsSettingsService::posNumber((string)((new VmsSettingsService($this->conn))->get($tenantId)['pos_number'] ?? ''), $invoiceNo), 0, 60),
         ];
         $tin = trim((string)$tin);
         if ($tin !== '') {
