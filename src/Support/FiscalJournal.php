@@ -140,6 +140,13 @@ final class FiscalJournal
         $j = is_array($r) && is_string($r['journal'] ?? null) ? $r['journal'] : '';
         $q = json_decode((string)($doc['request_json'] ?? ''), true);
         $sent = array_map('strval', array_column((array)($q['items'] ?? []), 'name'));
-        return $j === '' || !$sent ? null : self::parse($j, $sent);
+        $p = $j === '' || !$sent ? null : self::parse($j, $sent);
+        if ($p !== null) {
+            // FRCS leaves the GTIN out of the journal, so it comes from what was sent, item for item.
+            foreach (array_values((array)$q['items']) as $n => $it) {
+                $p['items'][$n]['gtin'] = (string)($it['gtin'] ?? '');
+            }
+        }
+        return $p;
     }
 }

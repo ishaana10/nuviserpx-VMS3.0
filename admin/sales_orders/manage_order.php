@@ -177,7 +177,7 @@ while($p = $products_qry->fetch_assoc()){
 										data-price="<?= $is_po ? ($prod['buying_price'] ?? $prod['selling_price']) : $prod['selling_price'] ?>"
 										data-name="<?= htmlspecialchars($prod['name']) ?>"
 										data-stock="<?= $prod['stock_quantity'] ?>"
-										data-desc="<?= htmlspecialchars($prod['description'] ?? '') ?>"
+										data-desc="<?= htmlspecialchars($prod['description'] ?? '') ?>"<?= \App\Support\ProductTax::attrs($fiscal_labels, $prod) ?>
 										<?= $item['product_id'] == $pid ? 'selected' : '' ?>>
 										<?= $prod['product_code'] ?> - <?= $prod['name'] ?> (Stock: <?= $prod['stock_quantity'] ?>)
 									</option>
@@ -206,7 +206,7 @@ while($p = $products_qry->fetch_assoc()){
 										data-price="<?= $is_po ? ($prod['buying_price'] ?? $prod['selling_price']) : $prod['selling_price'] ?>"
 										data-name="<?= htmlspecialchars($prod['name']) ?>"
 										data-stock="<?= $prod['stock_quantity'] ?>"
-										data-desc="<?= htmlspecialchars($prod['description'] ?? '') ?>">
+										data-desc="<?= htmlspecialchars($prod['description'] ?? '') ?>"<?= \App\Support\ProductTax::attrs($fiscal_labels, $prod) ?>>
 										<?= $prod['product_code'] ?> - <?= $prod['name'] ?> (Stock: <?= $prod['stock_quantity'] ?>)
 									</option>
 									<?php endforeach; ?>
@@ -486,6 +486,7 @@ while($p = $products_qry->fetch_assoc()){
 				if(desc){
 					row.find('.item-desc').val(desc);
 				}
+				if(option.attr('data-tax-label')){ row.find('.fiscal-label').val(option.attr('data-tax-label')); row.find('.tax_rate').val(option.attr('data-tax-rate')); row.data('productLabel', true); } else if(row.data('productLabel')){ row.find('.fiscal-label').val(''); row.find('.tax_rate').val(row.find('.tax_rate').prop('defaultValue')); row.removeData('productLabel'); }
 				calculate_order_totals();
 			}
 		});

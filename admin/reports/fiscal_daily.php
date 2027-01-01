@@ -87,15 +87,24 @@ nvr_header([
     </tbody>
 </table></div>
 
-<h5 class="mt-4">Signed documents (<?= count($r['documents']) ?>)</h5>
+<?php $q = mb_substr(trim((string)(is_string($_GET['q'] ?? null) ? $_GET['q'] : '')), 0, 60); $listed = FiscalReportService::matching($r['documents'], $q); ?>
+<h5 class="mt-4">Signed documents (<?= count($listed) ?><?= $q !== '' ? ' of ' . count($r['documents']) : '' ?>)</h5>
+<form class="form-inline mb-2 d-print-none" method="get" action="./">
+    <input type="hidden" name="page" value="reports/fiscal_daily">
+    <input type="hidden" name="from" value="<?= $e($from) ?>">
+    <input type="hidden" name="to" value="<?= $e($to) ?>">
+    <input type="search" name="q" class="form-control form-control-sm mr-2" maxlength="60" value="<?= $e($q) ?>" placeholder="SDC number, invoice or receipt number" aria-label="Search signed documents">
+    <button type="submit" class="btn btn-sm btn-default"><i class="fas fa-search"></i> Search</button>
+    <small class="text-muted ml-2">Searches the dates chosen above.</small>
+</form>
 <div class="nvr-scroll"><table class="nvr-table">
     <thead><tr><th>FRCS time</th><th>SDC invoice number</th><th>Type</th><th>Document</th><th>Reference</th><th>Payment</th><th class="num">Total</th></tr></thead>
     <tbody>
-    <?php foreach ($r['documents'] as $d): ?>
+    <?php foreach ($listed as $d): ?>
         <tr><td><?= $e($d['time']) ?></td><td><?= $e($d['number']) ?></td><td><?= $e($types[$d['invoice_type']] . ' ' . $txs[$d['transaction_type']]) ?></td>
             <td><?= $e($d['document']) ?></td><td><?= $e($d['reference']) ?></td><td><?= $e($d['payments']) ?></td><td class="num"><?= $money($d['total']) ?></td></tr>
     <?php endforeach; ?>
-    <?php if (!$r['documents']): ?><tr><td colspan="7">None.</td></tr><?php endif; ?>
+    <?php if (!$listed): ?><tr><td colspan="7">None.</td></tr><?php endif; ?>
     </tbody>
 </table></div>
 <?php

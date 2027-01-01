@@ -397,7 +397,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                                     <option value=""></option>
                                     <option value="__new_item__" class="font-weight-bold text-primary">+ Create new item...</option>
                                     <?php foreach($products as $pid => $pr): ?>
-                                        <option value="<?php echo $pid ?>" <?php echo (isset($item['product_id']) && $item['product_id'] == $pid) ? 'selected' : '' ?> data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
+                                        <option value="<?php echo $pid ?>" <?php echo (isset($item['product_id']) && $item['product_id'] == $pid) ? 'selected' : '' ?> data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>"<?php echo \App\Support\ProductTax::attrs($fiscal_labels, $pr) ?>>
                                             <?php echo htmlspecialchars($pr['name']) ?>
                                         </option>
                                     <?php endforeach; ?>
@@ -422,7 +422,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                                     <option value=""></option>
                                     <option value="__new_item__" class="font-weight-bold text-primary">+ Create new item...</option>
                                     <?php foreach($products as $pid => $pr): ?>
-                                        <option value="<?php echo $pid ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
+                                        <option value="<?php echo $pid ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>"<?php echo \App\Support\ProductTax::attrs($fiscal_labels, $pr) ?>>
                                             <?php echo htmlspecialchars($pr['name']) ?>
                                         </option>
                                     <?php endforeach; ?>
@@ -756,7 +756,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                             <td class="text-right text-success font-weight-bold">$<?php echo number_format($pr['selling_price'], 2) ?></td>
                             <td><small class="text-muted"><?php echo htmlspecialchars($pr['description'] ?: 'N/A') ?></small></td>
                             <td class="text-center">
-                                <button type="button" class="btn btn-xs btn-primary edit_item_btn" data-id="<?php echo $pid ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-name="<?php echo htmlspecialchars($pr['name']) ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>">
+                                <button type="button" class="btn btn-xs btn-primary edit_item_btn" data-id="<?php echo $pid ?>" data-code="<?php echo htmlspecialchars($pr['product_code']) ?>" data-name="<?php echo htmlspecialchars($pr['name']) ?>" data-price="<?php echo $pr['selling_price'] ?>" data-desc="<?php echo htmlspecialchars($pr['description']) ?>" data-barcode="<?php echo htmlspecialchars((string)($pr['barcode'] ?? '')) ?>"<?php echo \App\Support\ProductTax::attrs($fiscal_labels, $pr) ?>>
                                     <i class="fas fa-edit"></i> Edit
                                 </button>
                             </td>
@@ -892,6 +892,7 @@ while($ac = $accounts_qry->fetch_assoc()){
                 tr.find('.item-name').val(opt.text().trim());
                 if(opt.data('price')) tr.find('.price').val(opt.data('price'));
                 if(opt.data('desc')) tr.find('input[name="item_desc[]"]').val(opt.data('desc'));
+                if(opt.attr('data-tax-label')){ tr.find('.fiscal-label').val(opt.attr('data-tax-label')); tr.find('.tax_rate').val(opt.attr('data-tax-rate')); tr.data('productLabel', true); } else if(tr.data('productLabel')){ tr.find('.fiscal-label').val(''); tr.find('.tax_rate').val(tr.find('.tax_rate').prop('defaultValue')); tr.removeData('productLabel'); }
                 calculate_invoice_totals();
             }
         });

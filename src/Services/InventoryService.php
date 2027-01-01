@@ -20,7 +20,7 @@ class InventoryService
         $tenant_id = $this->settings->active_tenant_id();
 
         // Text fields must be text (a list such as name[]=x is refused), and spaces around them do not count.
-        foreach (['id', 'product_code', 'name', 'category', 'unit', 'description', 'cost_price', 'selling_price', 'stock_quantity', 'reorder_level', 'status', 'barcode'] as $k) {
+        foreach (['id', 'product_code', 'name', 'category', 'unit', 'description', 'cost_price', 'selling_price', 'stock_quantity', 'reorder_level', 'status', 'barcode', 'tax_label'] as $k) {
             if (isset($post[$k]) && !is_string($post[$k]) && !is_int($post[$k]) && !is_float($post[$k])) {
                 return $fail('Some of the details are not in a valid form. Check them and try again.');
             }
@@ -77,6 +77,15 @@ class InventoryService
             }
         }
         $barcodeSql = $barcode === null ? '' : '`barcode` = ' . ($barcode === '' ? 'NULL' : "'{$barcode}'") . ",\n				";
+
+        // FRCS tax label: optional, and left as it is when the form does not send it.
+        if (array_key_exists('tax_label', $post)) {
+            $label = $raw('tax_label');
+            if (mb_strlen($label) > 10) {
+                return $fail('The tax label is at most 10 characters.');
+            }
+            $barcodeSql .= '`tax_label` = ' . ($label === '' ? 'NULL' : "'" . $this->conn->real_escape_string($label) . "'") . ",\n				";
+        }
 
         $product_code = $this->conn->real_escape_string($code_raw);
         $name = $this->conn->real_escape_string($name_raw);

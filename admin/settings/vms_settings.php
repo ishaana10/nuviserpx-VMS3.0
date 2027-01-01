@@ -53,6 +53,7 @@ if ($uq) {
             <div class="custom-control custom-switch mb-3">
                 <input type="checkbox" class="custom-control-input" id="vms_enabled" name="enabled" value="1" <?= !empty($cfg['enabled']) ? 'checked' : '' ?>>
                 <label class="custom-control-label" for="vms_enabled">Sign invoices and credit notes with FRCS</label>
+                <small class="form-text text-muted">In production, signing is always on. After the first production sale, the company cannot go back to the sandbox.</small>
             </div>
             <div class="custom-control custom-switch mb-3">
                 <input type="checkbox" class="custom-control-input" id="vms_accept_external" name="accept_external" value="1" <?= !empty($cfg['accept_external']) ? 'checked' : '' ?>>

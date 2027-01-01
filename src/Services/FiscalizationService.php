@@ -66,7 +66,7 @@ class FiscalizationService
             return self::reply(false, $problem);
         }
         $this->fiscal()->makeDue($this->tenantId());
-        $this->settings->log_audit('Saved VMS settings', 'VMS Integration', 'Environment ' . ($in['environment'] === 'production' ? 'production' : 'sandbox') . ', signing ' . ($in['enabled'] ? 'on' : 'off'));
+        $this->settings->log_audit('Saved VMS settings', 'VMS Integration', 'Environment ' . ($in['environment'] === 'production' ? 'production' : 'sandbox') . ', signing ' . ($in['enabled'] || $in['environment'] === 'production' ? 'on' : 'off'));
         return self::reply(true, 'FRCS VMS settings saved.');
     }
 

@@ -114,6 +114,16 @@ final class FiscalReceipt
         if ($p['messages'] !== '') {
             $out .= $pre($e($p['messages']));
         }
+        // FRCS leaves GTINs out of its text; they are listed below the end of the fiscal invoice, which is not edited.
+        $gtins = '';
+        foreach ((array)(json_decode((string)($doc['request_json'] ?? ''), true)['items'] ?? []) as $it) {
+            if (!empty($it['gtin'])) {
+                $gtins .= 'GTIN ' . $it['gtin'] . '  ' . mb_substr((string)($it['name'] ?? ''), 0, 40) . "\n";
+            }
+        }
+        if ($gtins !== '') {
+            $out .= $pre($e($gtins));
+        }
         if ($p['url'] !== '') {
             $out .= '<div class="small text-center mt-1"><a href="' . $e($p['url']) . '" target="_blank" rel="noopener noreferrer">Verify this invoice with FRCS</a></div>';
         }
