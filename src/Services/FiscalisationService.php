@@ -20,6 +20,7 @@ use mysqli;
 final class FiscalisationService
 {
     use FiscalModes;
+    use FiscalAdvances;
 
     private const INVOICE_TYPES = ['normal' => 0, 'proforma' => 1, 'copy' => 2, 'training' => 3, 'advance' => 4];
     private const TRANSACTION_TYPES = ['sale' => 0, 'refund' => 1];
@@ -110,7 +111,7 @@ final class FiscalisationService
     /** Set aside records of a cancelled or removed document that FRCS certainly never signed. */
     public function voidUnsigned(int $tenantId, string $sourceType, int $sourceId): void
     {
-        $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'void' WHERE tenant_id = ? AND source_type = ? AND source_id = ? AND status = 'failed' AND transaction_type = IF(source_type = 'invoice', 'sale', 'refund')");
+        $s = $this->conn->prepare("UPDATE fiscal_documents SET status = 'void' WHERE tenant_id = ? AND source_type = ? AND source_id = ? AND status = 'failed' AND transaction_type = IF(source_type IN ('invoice', 'advance'), 'sale', 'refund')");
         if ($s) {
             $s->bind_param('isi', $tenantId, $sourceType, $sourceId);
             $s->execute();
@@ -297,7 +298,7 @@ final class FiscalisationService
         $orig = null;
         $copies = 0;
         foreach ($this->documents($tenantId, $sourceType, $sourceId) as $d) {
-            if ($d['invoice_type'] === 'normal' && $d['status'] === 'signed') {
+            if (in_array($d['invoice_type'], ['normal', 'advance'], true) && $d['status'] === 'signed') {
                 $orig = $d;
             }
             if ($d['invoice_type'] === 'copy') {
@@ -369,11 +370,19 @@ final class FiscalisationService
                 $note = $q ? $q->fetch_assoc() : null;
                 return $note ? $this->creditNoteRequest($tenantId, $note) : 'This credit note is no longer issued.';
             }
+            if ($d['invoice_type'] === 'advance') {
+                $a = AdvanceService::one($this->conn, $tenantId, $id);
+                if ($d['transaction_type'] === 'sale') {
+                    return $a && $a['status'] !== 'cancelled' ? $this->advanceRequest($tenantId, $a) : 'This advance has been refunded.';
+                }
+                $sale = $this->find($tenantId, 'advance', $id, 'advance', 'sale');
+                return $a && $sale && $sale['status'] === 'signed' ? $this->advanceRefundRequest($a, $sale) : 'The original has not been signed.';
+            }
             // Refunds of cancellations and copies repeat what was signed before.
             $orig = null;
             foreach ($this->documents($tenantId, $d['source_type'], $id) as $o) {
                 // A copy repeats the sale or the refund it is a copy of; a cancellation refund repeats the sale.
-                if ($o['invoice_type'] === 'normal' && $o['status'] === 'signed' && ($d['invoice_type'] !== 'copy' || $o['transaction_type'] === $d['transaction_type'])) {
+                if (in_array($o['invoice_type'], ['normal', 'advance'], true) && $o['status'] === 'signed' && ($d['invoice_type'] !== 'copy' || $o['transaction_type'] === $d['transaction_type'])) {
                     $orig = $o;
                 }
             }
@@ -788,7 +797,7 @@ final class FiscalisationService
             $body['referentDocumentDT'] = $pro['sdc_time'];
         }
         $payment = \App\Support\SplitPayment::forInvoice($inv);
-        return is_string($payment) ? $payment : $body + ['payment' => $payment, 'items' => $items];
+        return is_string($payment) ? $payment : $this->lessAdvances($tenantId, (int)$inv['id'], $body + ['payment' => $payment, 'items' => $items]);
     }
 
     private function creditNoteRequest(int $tenantId, array $note): array|string
@@ -872,9 +881,9 @@ final class FiscalisationService
      * A cancellation (FRCS guideline 10.2): the signed document again as the opposite transaction, referring to it,
      * with the seller's own TIN as the buyer.
      */
-    private function cancellation(array $orig, string $txType): array|string
+    private function cancellation(array $orig, string $txType, string $invoiceType = 'normal'): array|string
     {
-        $body = $this->mirror($orig, 'normal', $txType);
+        $body = $this->mirror($orig, $invoiceType, $txType);
         if (!is_array($body)) {
             return $body;
         }

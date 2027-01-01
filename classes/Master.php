@@ -45,25 +45,13 @@ class Master extends DBConnection
     }
 
     /* Account / Group Actions */
-    public function save_group()
-    {
-        return $this->container->make(AccountService::class)->saveGroup($_POST);
-    }
+    public function save_group() { return $this->container->make(AccountService::class)->saveGroup($_POST); }
 
-    public function delete_group()
-    {
-        return $this->container->make(AccountService::class)->deleteGroup(\App\Support\Input::int($_POST['id'] ?? 0));
-    }
+    public function delete_group() { return $this->container->make(AccountService::class)->deleteGroup(\App\Support\Input::int($_POST['id'] ?? 0)); }
 
-    public function save_account()
-    {
-        return $this->container->make(AccountService::class)->saveAccount($_POST);
-    }
+    public function save_account() { return $this->container->make(AccountService::class)->saveAccount($_POST); }
 
-    public function delete_account()
-    {
-        return $this->container->make(AccountService::class)->deleteAccount(\App\Support\Input::int($_POST['id'] ?? 0));
-    }
+    public function delete_account() { return $this->container->make(AccountService::class)->deleteAccount(\App\Support\Input::int($_POST['id'] ?? 0)); }
 
     public function delete_accounts_bulk()
     {
@@ -120,40 +108,19 @@ class Master extends DBConnection
         return json_encode(['status' => 'failed', 'msg' => 'Failed to update tax rates.']);
     }
 
-    public function save_asset()
-    {
-        return $this->container->make(\App\Services\ExtrafieldService::class)->around('asset', $_POST, fn () => $this->container->make(\App\Services\FixedAssetService::class)->save_asset());
-    }
+    public function save_asset() { return $this->container->make(\App\Services\ExtrafieldService::class)->around('asset', $_POST, fn () => $this->container->make(\App\Services\FixedAssetService::class)->save_asset()); }
 
-    public function issue_credit_note()
-    {
-        return $this->container->make(\App\Services\CreditNoteService::class)->issue($_POST);
-    }
+    public function issue_credit_note() { return $this->container->make(\App\Services\CreditNoteService::class)->issue($_POST); }
 
-    public function refund_credit_note()
-    {
-        return $this->container->make(\App\Services\CreditNoteService::class)->refund($_POST);
-    }
+    public function refund_credit_note() { return $this->container->make(\App\Services\CreditNoteService::class)->refund($_POST); }
 
-    public function void_note_refund()
-    {
-        return $this->container->make(\App\Services\CreditNoteService::class)->voidRefund(\App\Support\Input::int($_POST['id'] ?? 0));
-    }
+    public function void_note_refund() { return $this->container->make(\App\Services\CreditNoteService::class)->voidRefund(\App\Support\Input::int($_POST['id'] ?? 0)); }
 
-    public function void_credit_note()
-    {
-        return $this->container->make(\App\Services\CreditNoteService::class)->void(\App\Support\Input::int($_POST['id'] ?? 0));
-    }
+    public function void_credit_note() { return $this->container->make(\App\Services\CreditNoteService::class)->void(\App\Support\Input::int($_POST['id'] ?? 0)); }
 
-    public function run_depreciation()
-    {
-        return $this->container->make(\App\Services\AssetService::class)->run(is_scalar($_POST['through'] ?? '') ? (string)($_POST['through'] ?? '') : '');
-    }
+    public function run_depreciation() { return $this->container->make(\App\Services\AssetService::class)->run(is_scalar($_POST['through'] ?? '') ? (string)($_POST['through'] ?? '') : ''); }
 
-    public function dispose_asset()
-    {
-        return $this->container->make(\App\Services\AssetService::class)->dispose($_POST);
-    }
+    public function dispose_asset() { return $this->container->make(\App\Services\AssetService::class)->dispose($_POST); }
 
     public function delete_asset()
     {
@@ -646,6 +613,8 @@ class Master extends DBConnection
     public function training_sale() { return $this->vmsAction(__FUNCTION__); }
     public function training_refund() { return $this->vmsAction(__FUNCTION__); }
 
+    public function record_advance() { return $this->container->make(\App\Services\AdvanceService::class)->posted(__FUNCTION__); }
+    public function refund_advance() { return $this->container->make(\App\Services\AdvanceService::class)->posted(__FUNCTION__); }
     public function issue_fiscal_copy()
     {
         if (!\App\Support\Features::vms()) {
@@ -653,20 +622,12 @@ class Master extends DBConnection
         }
         return $this->container->make(\App\Services\FiscalizationService::class)->issue_fiscal_copy();
     }
-    public function save_journal()
-    {
-        return $this->container->make(JournalService::class)->saveJournal($_POST);
-    }
 
-    public function save_budget()
-    {
-        return $this->container->make(\App\Services\BudgetService::class)->saveBudget($_POST);
-    }
+    public function save_journal() { return $this->container->make(JournalService::class)->saveJournal($_POST); }
 
-    public function save_exchange_rate()
-    {
-        return $this->container->make(\App\Services\FxService::class)->saveRate($_POST);
-    }
+    public function save_budget() { return $this->container->make(\App\Services\BudgetService::class)->saveBudget($_POST); }
+
+    public function save_exchange_rate() { return $this->container->make(\App\Services\FxService::class)->saveRate($_POST); }
 
     public function post_fx_revaluation()
     {
@@ -1074,26 +1035,14 @@ class Master extends DBConnection
     }
 
     /* Payment Actions */
-    public function save_payment()
-    {
-        return $this->container->make(PaymentService::class)->savePayment($_POST);
-    }
+    public function save_payment() { return $this->container->make(PaymentService::class)->savePayment($_POST); }
 
-    public function delete_payment()
-    {
-        return $this->container->make(PaymentService::class)->deletePayment(\App\Support\Input::int($_POST['id'] ?? 0));
-    }
+    public function delete_payment() { return $this->container->make(PaymentService::class)->deletePayment(\App\Support\Input::int($_POST['id'] ?? 0)); }
 
-    public function email_payment_receipt()
-    {
-        return $this->container->make(PaymentService::class)->emailPaymentReceipt(\App\Support\Input::int($_POST['id'] ?? 0), $_POST['custom_email'] ?? null);
-    }
+    public function email_payment_receipt() { return $this->container->make(PaymentService::class)->emailPaymentReceipt(\App\Support\Input::int($_POST['id'] ?? 0), $_POST['custom_email'] ?? null); }
 
     /* Inventory / Product / Sales Order Actions */
-    public function save_product()
-    {
-        return $this->container->make(InventoryService::class)->saveProduct($_POST);
-    }
+    public function save_product() { return $this->container->make(InventoryService::class)->saveProduct($_POST); }
 
     public function delete_product()
     {
@@ -1800,6 +1749,7 @@ $allowed_actions = [
     'reverse_payroll_remittance', 'cancel_retro_pay', 'apply_retro_pay', 'save_tenant_vms_settings',
     'test_vms_connection', 'retry_fiscal_document', 'issue_fiscal_copy', 'run_fiscal_queue',
     'issue_fiscal_proforma', 'refund_fiscal_proforma', 'training_sale', 'training_refund',
+    'record_advance', 'refund_advance',
     'save_platform_invoice', 'record_platform_payment', 'void_platform_invoice',
     'cash_sale', 'import_sales',
 ];

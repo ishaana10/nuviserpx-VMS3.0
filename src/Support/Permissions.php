@@ -624,6 +624,8 @@ final class Permissions
         'issue_fiscal_copy'        => ['invoices', 'edit'],
         'issue_fiscal_proforma'    => ['sales_orders', 'edit'],
         'refund_fiscal_proforma'   => ['sales_orders', 'edit'],
+        'record_advance'           => ['sales_orders', 'edit'],
+        'refund_advance'           => ['sales_orders', 'edit'],
         'training_sale'            => ['invoices', 'create'],
         'training_refund'          => ['invoices', 'create'],
         'run_fiscal_queue'         => ['invoices', 'edit'],

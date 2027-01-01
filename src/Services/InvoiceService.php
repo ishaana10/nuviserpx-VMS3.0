@@ -457,6 +457,10 @@ class InvoiceService
             }
             if (empty($id) && $this->fromOrderId > 0) {
                 $this->conn->query('UPDATE invoice_list SET source_order_id = ' . $this->fromOrderId . ' WHERE id = ' . (int)$invoice_id . ' AND tenant_id = ' . (int)$tenant_id);
+                // Money already received on the order is used against it before it is signed.
+                if ($why = (new AdvanceService($this->conn, $this->settings))->apply($this->fromOrderId, (int)$invoice_id, (string)$invoice_date)) {
+                    $resp['msg'] .= ' ' . $why;
+                }
             }
             // Signed after the invoice is saved: a failure leaves it saved, unsigned and not printable until retried.
             if ($status !== 'draft' && ($signed = $this->fiscal()->signInvoice((int)$tenant_id, (int)$invoice_id, empty($id) || ($cur['status'] ?? '') === 'draft'))) {
@@ -564,7 +568,9 @@ class InvoiceService
         if ($cur['status'] === InvoiceStatus::CANCELLED->value) {
             return json_encode(['status' => 'success', 'id' => $id, 'msg' => ' Invoice is already cancelled.']);
         }
-        if ($problem = self::cancelProblem((float)$cur['paid_amount'], (float)$cur['credited_amount'])) {
+        // Advances used on it are not a reason to stop: they go back to being held on the order.
+        $advances = new AdvanceService($this->conn, $this->settings);
+        if ($problem = self::cancelProblem((float)$cur['paid_amount'] - $advances->appliedTo($id), (float)$cur['credited_amount'])) {
             return json_encode(['status' => 'failed', 'msg' => $problem]);
         }
         // Find out about an unanswered signing first: a signed invoice needs a fiscal refund.
@@ -587,6 +593,7 @@ class InvoiceService
                 return json_encode(['status' => 'failed', 'msg' => 'The invoice could not be reversed: ' . ($res['msg'] ?? 'unknown error')]);
             }
         }
+        $advances->release($id, $date);
         $warning = '';
         $held = $this->issuedStock($id, $tenantId);
         if ($held['items'] || $held['journal']) {

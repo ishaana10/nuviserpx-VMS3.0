@@ -135,6 +135,9 @@ class QuotationService
         if ($msg = self::reviseProblem($q)) {
             return $this->fail($msg);
         }
+        if (AdvanceService::held($this->conn, $t, $id) > 0) {
+            return $this->fail('An advance has been received on this quote. Refund it before revising the quote.');
+        }
         $userId = (int)$this->settings->userdata('id');
         $today = date('Y-m-d');
         $valid = self::defaultValidUntil($today);

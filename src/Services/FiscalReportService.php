@@ -20,7 +20,8 @@ final class FiscalReportService
     /** The ERP document a fiscal record was made for (fiscal_documents f). */
     private const SOURCES = "LEFT JOIN invoice_list i ON f.source_type = 'invoice' AND i.id = f.source_id AND i.tenant_id = f.tenant_id
             LEFT JOIN credit_notes c ON f.source_type = 'credit_note' AND c.id = f.source_id AND c.tenant_id = f.tenant_id
-            LEFT JOIN sales_order_list o ON f.source_type = 'sales_order' AND o.id = f.source_id AND o.tenant_id = f.tenant_id";
+            LEFT JOIN sales_order_list o ON f.source_type = 'sales_order' AND o.id = f.source_id AND o.tenant_id = f.tenant_id
+            LEFT JOIN payment_list pm ON f.source_type = 'advance' AND pm.id = f.source_id AND pm.tenant_id = f.tenant_id";
 
     public function __construct(private readonly mysqli $conn) {}
 
@@ -43,7 +44,7 @@ final class FiscalReportService
         // A day either side is read, because the time FRCS returns may be written in another offset.
         $low = date('Y-m-d', strtotime($from . ' -1 day'));
         $high = date('Y-m-d', strtotime($to . ' +1 day'));
-        $s = $this->conn->prepare("SELECT f.*, i.invoice_no, c.note_no, o.order_no FROM fiscal_documents f " . self::SOURCES . "
+        $s = $this->conn->prepare("SELECT f.*, i.invoice_no, c.note_no, o.order_no, pm.payment_no FROM fiscal_documents f " . self::SOURCES . "
             WHERE f.tenant_id = ? AND f.status IN ('signed','external')
               AND LEFT(COALESCE(NULLIF(f.sdc_time, ''), f.created_at), 10) BETWEEN ? AND ? ORDER BY f.id");
         $s->bind_param('iss', $tenantId, $low, $high);
@@ -193,7 +194,7 @@ final class FiscalReportService
 
     private static function documentName(array $d): string
     {
-        return (string)($d['invoice_no'] ?? $d['note_no'] ?? $d['order_no'] ?? ($d['source_type'] === 'training' ? 'TRAINING-' . $d['source_id'] : $d['source_type'] . ' #' . $d['source_id']));
+        return (string)($d['invoice_no'] ?? $d['note_no'] ?? $d['order_no'] ?? $d['payment_no'] ?? ($d['source_type'] === 'training' ? 'TRAINING-' . $d['source_id'] : $d['source_type'] . ' #' . $d['source_id']));
     }
 
     private static function row(string $label, string $name, ?float $rate): array

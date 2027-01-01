@@ -55,7 +55,8 @@ final class FiscalInvoicePdf
         // Title, with FRCS's begin marker and transaction type
         $pdf->Ln(3);
         $title = ['proforma' => 'PRO FORMA INVOICE', 'training' => 'TRAINING INVOICE'][$doc['invoice_type']]
-            ?? ($doc['transaction_type'] === 'refund' ? 'CREDIT NOTE' : 'TAX INVOICE');
+            ?? ($doc['invoice_type'] === 'advance' ? 'ADVANCE ' . ($doc['transaction_type'] === 'refund' ? 'REFUND' : 'INVOICE')
+                : ($doc['transaction_type'] === 'refund' ? 'CREDIT NOTE' : 'TAX INVOICE'));
         $pdf->SetFont($f, 'B', 20);
         if ($tp->layout === 'continental') {
             $pdf->SetFillColor($lb[0], $lb[1], $lb[2]);

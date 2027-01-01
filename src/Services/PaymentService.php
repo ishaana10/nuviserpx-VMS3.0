@@ -338,6 +338,9 @@ class PaymentService
         if (!$row) {
             return 'Receipt not found.';
         }
+        if (AdvanceService::one($this->conn, $tenantId, $payId)) {
+            return 'This is an advance on a quote or order. Refund or cancel it from that quote or order.';
+        }
         return $row['status'] === 'cancelled' ? 'A cancelled receipt cannot be changed. Record a new one.' : null;
     }
 
@@ -539,7 +542,7 @@ class PaymentService
     }
 
     /** Recompute an invoice's paid amount (base and foreign), balance and status from its allocations. */
-    private function refreshInvoice(int $invId): void
+    public function refreshInvoice(int $invId): void
     {
         $r = $this->conn->query("SELECT COALESCE(SUM(amount), 0) base, COALESCE(SUM(amount_fc), 0) fc FROM `payment_allocations` WHERE invoice_id = '{$invId}'")->fetch_assoc();
         $d = $this->conn->query("SELECT total, credited_amount FROM `invoice_list` WHERE id = '{$invId}'")->fetch_assoc();
@@ -567,6 +570,9 @@ class PaymentService
         $pay = $this->conn->query("SELECT journal_id, status, payment_no, payment_date FROM `payment_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_assoc();
         if (!$pay) {
             return json_encode(['status' => 'failed', 'msg' => 'Receipt not found.']);
+        }
+        if (AdvanceService::one($this->conn, $tenant_id, $id)) {
+            return json_encode(['status' => 'failed', 'msg' => 'This is an advance on a quote or order. Refund or cancel it from that quote or order.']);
         }
         if ($pay['status'] === 'cancelled') {
             return json_encode(['status' => 'success', 'msg' => ' Receipt is already cancelled.']);
