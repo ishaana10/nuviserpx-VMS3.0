@@ -145,3 +145,6 @@ check('the payment receipt names the FRCS advance invoice', str_contains(implode
 $p = $fs->printable(1, $d);
 $q = $fs->printable(1, $d);
 check('the advance receipt is issued once, then as a copy', ($p['doc']['invoice_type'] ?? '') === 'advance' && ($q['doc']['invoice_type'] ?? '') === 'copy' && $f->lastBody()['invoiceType'] === 2);
+$title = [\App\Support\FiscalInvoicePdf::class, 'title'];
+check('a copy of an advance receipt is still titled as an advance', $title($p['doc']) === 'ADVANCE INVOICE' && $title($q['doc']) === 'ADVANCE INVOICE'
+    && $title(['transaction_type' => 'refund'] + $q['doc']) === 'ADVANCE REFUND');

@@ -9,6 +9,20 @@ final class FiscalInvoicePdf
 {
     private const W = [86, 14, 24, 26, 30];   // item, label, qty, price, amount
 
+    /** The document's name at the top. A copy of an advance receipt is still named as an advance. */
+    public static function title(array $doc): string
+    {
+        $named = ['proforma' => 'PRO FORMA INVOICE', 'training' => 'TRAINING INVOICE'][$doc['invoice_type']] ?? null;
+        if ($named) {
+            return $named;
+        }
+        $refund = $doc['transaction_type'] === 'refund';
+        if ($doc['invoice_type'] === 'advance' || ($doc['source_type'] ?? '') === 'advance') {
+            return $refund ? 'ADVANCE REFUND' : 'ADVANCE INVOICE';
+        }
+        return $refund ? 'CREDIT NOTE' : 'TAX INVOICE';
+    }
+
     /**
      * Adds the document to $pdf on a new page.
      *
@@ -54,9 +68,7 @@ final class FiscalInvoicePdf
 
         // Title, with FRCS's begin marker and transaction type
         $pdf->Ln(3);
-        $title = ['proforma' => 'PRO FORMA INVOICE', 'training' => 'TRAINING INVOICE'][$doc['invoice_type']]
-            ?? ($doc['invoice_type'] === 'advance' ? 'ADVANCE ' . ($doc['transaction_type'] === 'refund' ? 'REFUND' : 'INVOICE')
-                : ($doc['transaction_type'] === 'refund' ? 'CREDIT NOTE' : 'TAX INVOICE'));
+        $title = self::title($doc);
         $pdf->SetFont($f, 'B', 20);
         if ($tp->layout === 'continental') {
             $pdf->SetFillColor($lb[0], $lb[1], $lb[2]);
