@@ -67,6 +67,9 @@
 							$tq = $conn->query("SELECT user_id, secret IS NOT NULL AS is_on, exempt FROM user_two_factor");
 							while($tq && ($t = $tq->fetch_assoc())){ $tfa[(int)$t['user_id']] = $t; }
 
+							$tfa_svc = new \App\Services\TwoFactorService($conn);
+							$my_perms = $_settings->get_user_role()['permissions'];
+
 							while($row = $qry->fetch_assoc()):
 								$tfa_on = !empty($tfa[(int)$row['id']]['is_on']);
 								$tfa_exempt = !empty($tfa[(int)$row['id']]['exempt']) && $row['type'] != 1;
@@ -138,7 +141,7 @@
 										<a class="dropdown-item verify_user" href="javascript:void(0)" data-id="<?= $row['id'] ?>" data-name="<?= htmlspecialchars($row['username']) ?>"><span class="fa fa-check text-success mr-2"></span> Verify Account</a>
 										<div class="dropdown-divider"></div>
 										<?php endif; ?>
-										<?php if($tfa_on && (int)$row['id'] !== (int)$_settings->userdata('id')): ?>
+										<?php if($tfa_on && $tfa_svc->resetRefusal((int)$_settings->userdata('id'), $my_perms, (int)$row['id']) === null): ?>
 										<a class="dropdown-item reset_2fa" href="javascript:void(0)" data-id="<?php echo (int)$row['id'] ?>"><span class="fas fa-mobile-alt text-warning mr-2"></span> Reset two-factor</a>
 										<div class="dropdown-divider"></div>
 										<?php endif; ?>

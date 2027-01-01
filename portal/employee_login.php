@@ -62,6 +62,7 @@ require_once(__DIR__ . '/_auth_top.php');
             <input type="text" class="nv-input nv-otp" id="emp_code" name="code" maxlength="20" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
           </div>
           <button type="submit" class="nv-btn">Verify and sign in</button>
+          <div class="nv-center"><a href="javascript:void(0)" id="emp-2fa-cancel" class="nv-link"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Back to sign in</a></div>
         </form>
 <?php endif; ?>
         <p class="nv-other">Looking for company accounts? <a href="<?php echo base_url ?>admin/login.php" class="nv-link">Staff sign-in</a></p>
@@ -87,6 +88,12 @@ require_once(__DIR__ . '/_auth_top.php');
       }
       wire('#emp-login-frm', 'employee_portal_login');
       wire('#activate-frm', 'employee_portal_activate');
+      function backToPassword(){
+        $('#emp-2fa-frm').hide(); $('#emp_code, #emp_password').val(''); $('#emp-login-frm').show();
+      }
+      $('#emp-2fa-cancel').click(function(){
+        $.ajax({ url: _base_url_ + 'classes/Login.php?f=two_factor_cancel', method: 'POST', data: $('#emp-2fa-frm').serialize(), complete: backToPassword });
+      });
       $('#emp-2fa-frm').submit(function(e){
         e.preventDefault();
         start_loader();
@@ -96,7 +103,7 @@ require_once(__DIR__ . '/_auth_top.php');
           success: function(resp){
             if(resp.status == 'success'){ location.href = _base_url_ + 'portal/employee.php'; return; }
             alert_toast(resp.msg || "Could not sign in", 'error'); end_loader();
-            if(resp.status == 'expired'){ $('#emp-2fa-frm').hide(); $('#emp-login-frm').show(); }
+            if(resp.status == 'expired'){ backToPassword(); }
             $('#emp_code').val('');
           }
         });

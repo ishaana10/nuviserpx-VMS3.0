@@ -1,4 +1,15 @@
-<?php require_once('../config.php') ?>
+<?php require_once('../config.php');
+// Backup codes from a forced set-up stay on this page, across reloads, until the user confirms them.
+$nv_codes = null;
+if (isset($_SESSION['2fa_pending'])) {
+  try {
+    $nv_codes = (new \App\Services\TwoFactorService($conn))->heldCodes();
+  } catch (\RuntimeException $e) {
+    error_log('[two-factor] ' . $e->getMessage());
+  }
+  if ($nv_codes !== null) { header('Cache-Control: no-store'); }
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 <?php require_once('inc/header.php') ?>
@@ -31,7 +42,7 @@
       <div class="nv-form">
 
         <!-- Login View -->
-        <div id="login-view">
+        <div id="login-view"<?php if($nv_codes !== null) echo ' style="display: none;"' ?>>
           <h1>Sign in</h1>
           <p class="nv-sub">Use your ERPX username or email.</p>
           <form id="login-frm" action="" method="post">
@@ -61,6 +72,7 @@
             <p class="nv-sub">Your account needs two-factor sign-in. Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator or similar), then enter the 6-digit code it shows.</p>
             <div class="nv-center"><img id="tfa-qr" alt="QR code for your authenticator app" width="200" height="200"></div>
             <p class="nv-sub">Cannot scan it? Type this key into the app:<br><strong id="tfa-key" style="word-spacing:4px"></strong></p>
+            <p class="nv-sub">If your codes are refused, delete any older entry for this account in the app and use the one for this key.</p>
           </div>
           <p class="nv-sub" id="tfa-ask">Enter the 6-digit code from your authenticator app, or one of your backup codes.</p>
           <form id="tfa-frm" action="" method="post">
@@ -74,11 +86,11 @@
           </form>
         </div>
 
-        <div id="tfa-codes-view" style="display: none;">
+        <div id="tfa-codes-view"<?php if($nv_codes === null) echo ' style="display: none;"' ?>>
           <h2 class="nv-h">Save your backup codes</h2>
-          <p class="nv-sub">Each code signs you in once if you do not have your phone. They are shown only now: write them down or print them and keep them somewhere safe.</p>
-          <pre id="tfa-codes" class="nv-note" style="font-size:1.05rem"></pre>
-          <a href="<?php echo base_url ?>admin/" class="nv-btn d-block text-center">I have saved them, continue</a>
+          <p class="nv-sub">Each code signs you in once if you do not have your phone. Write them down or print them and keep them somewhere safe. They are not shown again after you continue.</p>
+          <pre id="tfa-codes" class="nv-note" style="font-size:1.05rem"><?php echo htmlspecialchars(implode("\n", $nv_codes ?? [])) ?></pre>
+          <button type="button" id="tfa-saved" class="nv-btn">I have saved them, continue</button>
         </div>
 
         <!-- Forgot Password View -->
@@ -226,12 +238,21 @@
           }else{
             location.href = _base_url_ + 'admin/';
           }
+        }else if(resp.status === 'reload'){
+          location.reload();
         }else if(resp.status === 'expired'){
           backToPassword(resp.msg);
         }else{
           alert_toast(resp.msg || "An error occurred",'error');
           $('#tfa_code').val('').focus();
         }
+      });
+    });
+    $('#tfa-saved').click(function(){
+      tfaPost('two_factor_saved', $('#tfa-frm').serialize(), function(resp){
+        if(resp.status === 'success'){ location.href = _base_url_ + 'admin/'; return; }
+        $('#tfa-codes-view').hide();
+        backToPassword(resp.msg);
       });
     });
     $('#tfa-cancel').click(function(){

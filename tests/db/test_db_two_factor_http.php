@@ -145,7 +145,7 @@ check('no sign-in is recorded yet', $one("SELECT last_login FROM users WHERE id=
 $sessionFile = fn(Browser $br) => "$tmp/sessions/sess_" . explode('=', $br->cookie)[1];
 $data = (string)file_get_contents($sessionFile($b));
 check('only a pending marker is kept in the session', str_contains($data, '2fa_pending') && !str_contains($data, 'userdata'));
-foreach (['two_factor', 'two_factor_setup', 'two_factor_enrol', 'two_factor_cancel', 'portal_two_factor'] as $f) {
+foreach (['two_factor', 'two_factor_setup', 'two_factor_enrol', 'two_factor_saved', 'two_factor_cancel', 'portal_two_factor'] as $f) {
     check("GET is refused: $f", $b->req("classes/Login.php?f=$f")[0] === 405);
     check("POST without the token is refused: $f", (json_decode($b->req("classes/Login.php?f=$f", ['code' => $code('clerk')])[1], true)['status'] ?? '') === 'failed');
 }
@@ -228,7 +228,8 @@ $secrets['cadmin'] = str_replace(' ', '', $s['key']);
 check('a wrong first code does not enrol', $a->post('classes/Login.php?f=two_factor_enrol', ['code' => $wrong('cadmin')])['status'] === 'incorrect' && !$a->signedIn()
     && $one("SELECT secret FROM user_two_factor WHERE user_id=2") === null);
 $r = $a->post('classes/Login.php?f=two_factor_enrol', ['code' => $code('cadmin')]);
-check('the right first code enrols, signs in and hands over ten backup codes', $r['status'] === 'success' && count($r['backup_codes']) === 10 && $a->signedIn());
+check('the right first code enrols and hands over ten backup codes', $r['status'] === 'success' && count($r['backup_codes']) === 10 && !$a->signedIn());
+check('confirming they are saved signs in', $a->post('classes/Login.php?f=two_factor_saved')['status'] === 'success' && $a->signedIn());
 $backup = $r['backup_codes'];
 check('enrolment is audited', $audits('Two-Factor Enabled') === 1);
 check('the other half-done set-up cannot replace it', $other->post('classes/Login.php?f=two_factor_enrol', ['code' => '123456'])['status'] !== 'success' && !$other->signedIn());
@@ -471,6 +472,86 @@ check('and the skipped requirement is audited', (int)$one("SELECT COUNT(*) FROM 
 check('nor at the portal', $r['status'] === 'success');
 file_put_contents("$tmp/.env", $env);
 check('with APP_KEY back it is required again', (new Browser())->login('cadmin')['mode'] === 'enrol');
+
+// ---- forced set-up keeps one key per browser and user ---------------------------------------------------------------
+$c->query("DELETE FROM user_two_factor"); $c->query("DELETE FROM user_two_factor_codes"); $c->query("DELETE FROM auth_attempts");
+$c->query("UPDATE users SET password = '$pw', status = 1 WHERE id IN (1,2,3,4,5)");
+$c->query("UPDATE roles SET delete_flag = 0, status = 1, permissions = '$all' WHERE id = 10");
+$c->query("UPDATE roles SET delete_flag = 0, status = 1, permissions = 'users_manage,invoices_view' WHERE id = 12");
+$policy('all');
+$keyFor = function (Browser $br, string $user) use ($c) {
+    $c->query("DELETE FROM auth_attempts");
+    $br->login($user);
+    return $br->post('classes/Login.php?f=two_factor_setup')['key'] ?? null;
+};
+// moves a browser's half sign-in into the past
+$age = function (Browser $br, int $seconds) use ($sessionFile) {
+    $f = $sessionFile($br);
+    file_put_contents($f, preg_replace_callback('/s:(2:"at"|7:"expires");i:(\d+);/', fn($m) => "s:{$m[1]};i:" . ($m[2] - $seconds) . ';', (string)file_get_contents($f)));
+};
+$x = new Browser();
+$k1 = $keyFor($x, 'cadmin');
+check('signing in again in the same browser shows the same key', $k1 !== null && $keyFor($x, 'cadmin') === $k1);
+$x->post('classes/Login.php?f=two_factor_cancel');
+check('also after going back', $keyFor($x, 'cadmin') === $k1);
+check('another browser gets its own key', $keyFor(new Browser(), 'cadmin') !== $k1);
+$k2 = $keyFor($x, 'umgr');
+check('another user in the same browser gets a different key', $k2 !== null && $k2 !== $k1 && $keyFor($x, 'cadmin') !== $k1);
+$k1 = $keyFor($x, 'cadmin');
+$c->query("UPDATE users SET password = '" . password_hash('Right#Pass1', PASSWORD_BCRYPT) . "' WHERE id = 2");
+check('a changed password starts a new key', $keyFor($x, 'cadmin') !== $k1);
+$k1 = $keyFor($x, 'cadmin');
+check('the set-up screen says what to do with an old entry', str_contains($x->req('admin/login.php')[1], 'delete any older entry'));
+$secrets['cadmin'] = str_replace(' ', '', $k1);
+$age($x, 600);
+check('ten minutes later the set-up step is still open', $x->post('classes/Login.php?f=two_factor_enrol', ['code' => $wrong('cadmin')])['status'] === 'incorrect');
+$age($x, 301);
+check('after fifteen it is closed', $x->post('classes/Login.php?f=two_factor_enrol', ['code' => $code('cadmin')])['status'] === 'expired' && $one("SELECT secret FROM user_two_factor WHERE user_id=2") === null);
+check('and signing in again still shows the same key', $keyFor($x, 'cadmin') === $k1);
+
+// ---- backup codes survive a reload until confirmed -----------------------------------------------------------------
+$c->query("DELETE FROM auth_attempts");
+$r = $x->post('classes/Login.php?f=two_factor_enrol', ['code' => $code('cadmin')]);
+$codes = $r['backup_codes'] ?? ['none'];
+check('enrolled, not yet signed in', $r['status'] === 'success' && count($codes) === 10 && !$x->signedIn());
+$page = $x->req('admin/login.php')[1];
+$again = $x->req('admin/login.php')[1];
+check('reloading shows the same codes again', str_contains($page, $codes[0]) && str_contains($page, $codes[9]) && str_contains($again, $codes[0]));
+check('with a button that confirms them', (bool)preg_match('~<button[^>]*class="nv-btn"[^>]*>I have saved them, continue</button>~', $page));
+$stored = (string)file_get_contents($sessionFile($x)) . json_encode($c->query("SELECT * FROM user_two_factor_codes")->fetch_all());
+check('they are not kept in plain text', !str_contains($stored, $codes[0]) && !str_contains($stored, str_replace('-', '', $codes[0])));
+check('nobody else sees them', !str_contains((new Browser())->req('admin/login.php')[1], $codes[0]));
+check('set-up cannot be run again meanwhile, and the codes stay', $x->post('classes/Login.php?f=two_factor_enrol', ['code' => '123456'])['status'] === 'reload' && str_contains($x->req('admin/login.php')[1], $codes[0]));
+check('confirming signs in', $x->post('classes/Login.php?f=two_factor_saved')['status'] === 'success' && $x->signedIn());
+check('and the codes are gone from the session', !str_contains((string)file_get_contents($sessionFile($x)), '2fa_pending') && !str_contains($x->req('admin/login.php')[1], $codes[0]));
+$y = new Browser(); $c->query("DELETE FROM auth_attempts"); $y->login('cadmin');
+check('the password alone cannot be confirmed into a session', $y->post('classes/Login.php?f=two_factor_saved')['status'] === 'expired' && !$y->signedIn());
+$y->login('cadmin');
+$age($y, 301);
+$c->query("UPDATE user_two_factor SET last_step = 0");
+check('the code step still closes after five minutes', $y->post('classes/Login.php?f=two_factor', ['code' => $code('cadmin')])['status'] === 'expired' && !$y->signedIn());
+
+// ---- no dead code screen -------------------------------------------------------------------------------------------
+$y = new Browser(); $c->query("DELETE FROM auth_attempts"); $y->login('cadmin');
+$c->query("UPDATE user_two_factor SET secret = NULL WHERE user_id = 2");
+$r = $y->post('classes/Login.php?f=two_factor', ['code' => '123456']);
+check('a step that no longer applies returns to the password form with the reason', $r['status'] === 'expired' && str_contains($r['msg'], 'not available'));
+$c->query("UPDATE users SET employee_id = 1 WHERE id = 3");
+$policy('optional'); $give('clerk'); $c->query("DELETE FROM auth_attempts");
+[$br] = $portalLogin('clerk');
+$c->query("UPDATE users SET status = 0 WHERE id = 3");
+check('an account switched off meanwhile goes back too', $br->post('classes/Login.php?f=portal_two_factor', ['code' => $code('clerk')])['status'] === 'expired');
+$c->query("UPDATE users SET status = 1 WHERE id = 3");
+$page = (new Browser())->req('portal/employee_login.php')[1];
+check('the portal code step has a way back', str_contains($page, 'id="emp-2fa-cancel"') && str_contains($page, 'two_factor_cancel'));
+
+// ---- Reset two-factor is offered only where it would work ----------------------------------------------------------
+$fresh(); $give('cadmin'); $give('demo'); $give('umgr'); $c->query("DELETE FROM auth_attempts");
+$um = $signInWith('umgr');
+$list = $um->req('admin/?page=user/list')[1];
+$offers = fn(int $id) => (bool)preg_match('~reset_2fa" href="javascript:void\(0\)" data-id="' . $id . '"~', $list);
+check('offered for an account the administrator may reset', $um->signedIn() && $offers(3) && $offers(5));
+check('not for a stronger one, nor their own', !$offers(2) && !$offers(4) && str_contains($list, 'cadmin@kava.fj'));
 
 $log = is_file("$tmp/logs/php_errors.log") ? (string)file_get_contents("$tmp/logs/php_errors.log") : '';
 $log .= (string)file_get_contents("$tmp/server.log");

@@ -95,7 +95,7 @@ class Login extends DBConnection {
 					// The password was right but there is no session yet: only a marker that the code step reads.
 					$stored = $this->conn->query("SELECT password FROM users WHERE id = " . (int)$res['id'])->fetch_row()[0];
 					unset($_SESSION['userdata']);
-					\App\Services\TwoFactorService::startPending('2fa_pending', (int)$res['id'], (string)$stored);
+					\App\Services\TwoFactorService::startPending('2fa_pending', (int)$res['id'], (string)$stored, $need);
 					return json_encode(array('status'=>'two_factor', 'mode'=>$need));
 				}
 				$this->startStaffSession($res);
@@ -156,9 +156,9 @@ class Login extends DBConnection {
 		error_log('[two-factor] ' . $e->getMessage());
 		return json_encode(['status' => 'failed', 'msg' => 'Sign-in could not be completed. Please try again, or contact your administrator.']);
 	}
-	private function expired(): string{
-		unset($_SESSION['2fa_setup']);
-		return json_encode(['status' => 'expired', 'msg' => 'Your sign-in timed out. Enter your password again.']);
+	/** Sends the browser back to the password form, saying why. */
+	private function expired(string $msg = 'Your sign-in timed out. Enter your password again.'): string{
+		return json_encode(['status' => 'expired', 'msg' => $msg]);
 	}
 	private function typedCode(): string{
 		return is_string($_POST['code'] ?? null) ? substr($_POST['code'], 0, 40) : '';
@@ -174,17 +174,35 @@ class Login extends DBConnection {
 		if($uid === null){
 			return $this->expired();
 		}
-		$res = $this->conn->query("SELECT * FROM users WHERE id = " . $uid)->fetch_assoc();
-		if((int)$res['status'] !== 1 || ((int)$res['type'] !== 1 && \App\Support\TenantAccess::closed($this->conn, (int)$res['tenant_id']))){
+		$marker = $_SESSION[$key];
+		// Set-up gets longer than a code: a set-up marker must not lengthen the time for entering one.
+		if($need === 'verify' && time() - (int)($marker['at'] ?? 0) > \App\Services\TwoFactorService::PENDING_SECONDS){
 			unset($_SESSION[$key]);
-			return json_encode(['status' => 'failed', 'msg' => 'This account cannot sign in. Please contact your administrator.']);
+			return $this->expired();
+		}
+		$res = $this->halfSignedIn($key, $uid);
+		if(!is_array($res)){ return $res; }
+		if($need === 'enrol' && ($marker['step'] ?? '') === 'codes'){ // set up already: show the codes again
+			return json_encode(['status' => 'reload']);
 		}
 		$now = $tfa->requirement($uid);
 		if($now === 'none'){ // the rule changed meanwhile: start again with the password
 			unset($_SESSION[$key]);
 			return $this->expired();
 		}
-		return $now === $need ? $res : json_encode(['status' => 'failed', 'msg' => 'That step is not available. Please sign in again.']);
+		if($now !== $need){
+			return $this->expired('That step is not available. Please sign in again.');
+		}
+		return $res;
+	}
+	/** The user row of a half sign-in if the account may still sign in, else the reply to send. @return array|string */
+	private function halfSignedIn(string $key, int $uid){
+		$res = $this->conn->query("SELECT * FROM users WHERE id = " . $uid)->fetch_assoc();
+		if((int)$res['status'] !== 1 || ((int)$res['type'] !== 1 && \App\Support\TenantAccess::closed($this->conn, (int)$res['tenant_id']))){
+			unset($_SESSION[$key]);
+			return $this->expired('This account cannot sign in. Please contact your administrator.');
+		}
+		return $res;
 	}
 	/** One guess under the per-account limit; null when it was right, else the reply to send. */
 	private function guess(array $res, callable $check): ?string{
@@ -231,7 +249,7 @@ class Login extends DBConnection {
 		if(!is_array($res)){ return $res; }
 		$secret = \App\Services\TwoFactorService::setupSecret((int)$res['id']);
 		if($secret === null){
-			return json_encode(['status' => 'failed', 'msg' => 'The set-up timed out. Sign in again.']);
+			return $this->expired('The set-up timed out. Sign in again.');
 		}
 		$codes = null;
 		$no = $this->guess($res, function() use ($res, $secret, &$codes){
@@ -240,11 +258,25 @@ class Login extends DBConnection {
 		});
 		if($no !== null){ return $no; }
 		$this->twoFactor()->audit((int)$res['tenant_id'], (int)$res['id'], 'Two-Factor Enabled', "Two-factor sign-in set up by '{$res['username']}' while signing in.");
-		$this->startStaffSession($res);
+		// Signed in only once they say the backup codes are saved; until then a reload shows them again.
+		\App\Services\TwoFactorService::holdCodes((int)$res['id'], (string)$res['password'], $codes);
 		return json_encode(['status' => 'success', 'backup_codes' => $codes]);
 	}
+	/** The end of a forced set-up: the backup codes are saved. Works only after that set-up's password and code. */
+	public function two_factor_saved(){
+		$tfa = $this->twoFactor();
+		$uid = $tfa->pendingUser('2fa_pending');
+		if($uid === null || ($_SESSION['2fa_pending']['step'] ?? '') !== 'codes' || !$tfa->isEnrolled($uid)){
+			return $this->expired();
+		}
+		$res = $this->halfSignedIn('2fa_pending', $uid);
+		if(!is_array($res)){ return $res; }
+		$this->startStaffSession($res);
+		return json_encode(['status' => 'success']);
+	}
 	public function two_factor_cancel(){
-		unset($_SESSION['2fa_pending'], $_SESSION['2fa_portal_pending'], $_SESSION['2fa_setup']);
+		// The set-up key is kept: signing in again as the same user shows the same one.
+		unset($_SESSION['2fa_pending'], $_SESSION['2fa_portal_pending']);
 		return json_encode(['status' => 'success']);
 	}
 	/** The code step for a staff login signing in to the employee portal. Never opens the main app. */
@@ -255,7 +287,7 @@ class Login extends DBConnection {
 		$staff = $portal->staffAccount((int)$res['id']);
 		if($staff === null){
 			unset($_SESSION['2fa_portal_pending']);
-			return json_encode(['status' => 'failed', 'msg' => 'This account cannot sign in to the portal. Please contact the company.']);
+			return $this->expired('This account cannot sign in to the portal. Please contact the company.');
 		}
 		if(($no = $this->checkCode($res)) !== null){ return $no; }
 		session_regenerate_id(true);
@@ -419,7 +451,7 @@ class Login extends DBConnection {
 $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
 $auth = new Login();
 // The forms must POST with the page's security token. Answered so that the form can show the message.
-$nv_code_steps = ['two_factor', 'two_factor_setup', 'two_factor_enrol', 'two_factor_cancel', 'portal_two_factor'];
+$nv_code_steps = ['two_factor', 'two_factor_setup', 'two_factor_enrol', 'two_factor_saved', 'two_factor_cancel', 'portal_two_factor'];
 if (in_array($action, array_merge(['login', 'client_login', 'request_otp', 'reset_password_otp'], $nv_code_steps), true)
 	&& ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$_settings->verify_csrf())) {
 	if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); }

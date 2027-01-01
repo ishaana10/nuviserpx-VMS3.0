@@ -26,9 +26,12 @@ final class TwoFactorService
     public const BACKUP_CODES = 10;
     /** Seconds the second step of a sign-in stays open. */
     public const PENDING_SECONDS = 300;
+    /** Seconds to scan the code and set it up, and to save the backup codes. */
+    public const ENROL_SECONDS = 900;
     /** Wrong codes one account may enter in a calendar day. */
     public const DAILY_WRONG_LIMIT = 30;
-    private const SETUP_SECONDS = 600;
+    /** How long a browser session shows the same set-up key to the same user. */
+    private const SETUP_SECONDS = 3600;
     private const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
     public function __construct(private readonly mysqli $conn)
@@ -307,6 +310,31 @@ final class TwoFactorService
         }
     }
 
+    /** Why this user may not reset that one, or null when they may. @param string[] $actorPermissions */
+    public function resetRefusal(int $actorId, array $actorPermissions, int $targetId): ?string
+    {
+        $actor = $this->user($actorId);
+        $target = $this->user($targetId);
+        if (!$actor || !$target) {
+            return 'That user was not found.';
+        }
+        if ($actorId === $targetId) {
+            return 'Use "Two-factor sign-in" on your own account for yourself.';
+        }
+        if ((int)$actor['type'] !== 1) {
+            if (!in_array('users_manage', $actorPermissions, true)) {
+                return "You don't have permission to manage system users.";
+            }
+            if ((int)$target['type'] === 1 || (int)$target['tenant_id'] !== (int)$actor['tenant_id']) {
+                return 'You are not allowed to reset that user.';
+            }
+            if (array_diff($this->rolePermissions($target) ?? Permissions::DEFAULT_STAFF, $actorPermissions)) {
+                return 'That user has access you do not have yourself. Ask your service provider to reset it.';
+            }
+        }
+        return null;
+    }
+
     /**
      * Clear someone else's enrolment (lost phone). A super administrator may do it for anyone; a company administrator
      * only for a non-super login of their own company that holds nothing they do not hold themselves.
@@ -316,25 +344,11 @@ final class TwoFactorService
      */
     public function adminReset(int $actorId, array $actorPermissions, int $targetId): array
     {
-        $actor = $this->user($actorId);
+        $why = $this->resetRefusal($actorId, $actorPermissions, $targetId);
+        if ($why !== null) {
+            return ['ok' => false, 'msg' => $why];
+        }
         $target = $this->user($targetId);
-        if (!$actor || !$target) {
-            return ['ok' => false, 'msg' => 'That user was not found.'];
-        }
-        if ($actorId === $targetId) {
-            return ['ok' => false, 'msg' => 'Use "Two-factor sign-in" on your own account for yourself.'];
-        }
-        if ((int)$actor['type'] !== 1) {
-            if (!in_array('users_manage', $actorPermissions, true)) {
-                return ['ok' => false, 'msg' => "You don't have permission to manage system users."];
-            }
-            if ((int)$target['type'] === 1 || (int)$target['tenant_id'] !== (int)$actor['tenant_id']) {
-                return ['ok' => false, 'msg' => 'You are not allowed to reset that user.'];
-            }
-            if (array_diff($this->rolePermissions($target) ?? Permissions::DEFAULT_STAFF, $actorPermissions)) {
-                return ['ok' => false, 'msg' => 'That user has access you do not have yourself. Ask your service provider to reset it.'];
-            }
-        }
         $this->disable($targetId);
         $this->audit((int)$target['tenant_id'], $actorId, 'Two-Factor Reset', "Two-factor sign-in reset for '{$target['username']}' (#{$targetId}).");
         return ['ok' => true, 'msg' => 'Two-factor sign-in has been reset for this user.'];
@@ -393,14 +407,24 @@ final class TwoFactorService
 
     /* ---------------------------------------------------------------- the half-finished sign-in, kept in the session */
 
-    /** Remember who gave the right password. This is all that is kept: it is not a signed-in session. */
-    public static function startPending(string $key, int $userId, string $passwordHash): void
+    /**
+     * Remember who gave the right password: it is not a signed-in session. $step is 'verify' (enter a code), 'enrol'
+     * (set it up) or 'codes' (set up, backup codes still to be saved).
+     */
+    public static function startPending(string $key, int $userId, string $passwordHash, string $step = 'verify'): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
-        unset($_SESSION['2fa_setup']);
-        $_SESSION[$key] = ['uid' => $userId, 'expires' => time() + self::PENDING_SECONDS, 'pv' => EmployeePortalService::passwordVersion($passwordHash)];
+        $pv = EmployeePortalService::passwordVersion($passwordHash);
+        // The same person signing in again in this browser is shown the same key, so their app keeps one entry.
+        $s = $_SESSION['2fa_setup'] ?? null;
+        if (is_array($s) && (int)($s['uid'] ?? 0) === $userId && ($s['pv'] ?? null) === $pv && (int)($s['expires'] ?? 0) >= time()) {
+            $_SESSION['2fa_setup']['expires'] = time() + self::SETUP_SECONDS;
+        } else {
+            unset($_SESSION['2fa_setup']);
+        }
+        $_SESSION[$key] = ['uid' => $userId, 'step' => $step, 'at' => time(), 'expires' => time() + ($step === 'verify' ? self::PENDING_SECONDS : self::ENROL_SECONDS), 'pv' => $pv];
     }
 
     /** The user id of a pending sign-in that is still open and whose password has not changed since, or null. */
@@ -430,8 +454,28 @@ final class TwoFactorService
             return null;
         }
         $secret = Totp::newSecret();
-        $_SESSION['2fa_setup'] = ['uid' => $userId, 'secret' => Crypto::encrypt($secret), 'expires' => time() + self::SETUP_SECONDS];
+        $p = $_SESSION['2fa_pending'] ?? null;
+        $pv = is_array($p) && (int)($p['uid'] ?? 0) === $userId ? ($p['pv'] ?? null) : null;
+        $_SESSION['2fa_setup'] = ['uid' => $userId, 'secret' => Crypto::encrypt($secret), 'pv' => $pv, 'expires' => time() + self::SETUP_SECONDS];
         return $secret;
+    }
+
+    /** Keep new backup codes (encrypted, in the session only) until the user says they have saved them. @param string[] $codes */
+    public static function holdCodes(int $userId, string $passwordHash, array $codes): void
+    {
+        self::startPending('2fa_pending', $userId, $passwordHash, 'codes');
+        unset($_SESSION['2fa_setup']);
+        $_SESSION['2fa_pending']['codes'] = Crypto::encrypt((string)json_encode($codes));
+    }
+
+    /** @return string[]|null the codes still waiting to be saved by the half-signed-in user */
+    public function heldCodes(): ?array
+    {
+        if (($_SESSION['2fa_pending']['step'] ?? '') !== 'codes' || $this->pendingUser('2fa_pending') === null) {
+            return null;
+        }
+        $codes = json_decode(Crypto::decrypt((string)($_SESSION['2fa_pending']['codes'] ?? '')), true);
+        return is_array($codes) ? $codes : null;
     }
 
     /** What the set-up screen shows. @return array{qr:string,key:string} */

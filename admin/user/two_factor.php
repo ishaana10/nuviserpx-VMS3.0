@@ -63,6 +63,7 @@ try {
 				<p>Scan this with your authenticator app, then enter the code it shows.</p>
 				<p class="text-center"><img id="tfa-qr" alt="QR code for your authenticator app" width="200" height="200"></p>
 				<p>Cannot scan it? Type this key into the app: <b id="tfa-key" style="word-spacing:4px"></b></p>
+				<p class="text-muted">If your codes are refused, delete any older entry for this account in the app and use the one for this key.</p>
 				<input type="text" name="code" class="form-control form-control-sm mb-2" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
 				<button class="btn btn-primary btn-sm">Turn on</button>
 			</form>

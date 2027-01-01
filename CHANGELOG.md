@@ -8,7 +8,7 @@ release build (see `src/Support/AppVersion.php`); dates are Fiji time.
 ### Two-factor sign-in (authenticator app)
 
 - Settings > Security "Two-Factor Authentication Requirement" now does something: Disabled (the default), Optional, Mandatory for administrators (super administrators and anyone whose role can manage users) or Mandatory for all staff. The upgrade sets any earlier saved choice to Disabled, once, so deploying changes nothing; choose it again to switch it on.
-- After the password, a code from an authenticator app (or one of ten single-use backup codes) is asked for. Where it is mandatory and not yet set up, it is set up during sign-in.
+- After the password, a code from an authenticator app (or one of ten single-use backup codes) is asked for. Where it is mandatory and not yet set up, it is set up during sign-in. Set-up has 15 minutes, the same browser shows the same key if the password is entered again, and the backup codes stay on screen across reloads until you confirm you have saved them (then you are signed in).
 - A change of policy applies at each person's next sign-in. People who are already signed in are not signed out.
 - Each user sets it up under their name > Two-factor sign-in. Administrators can reset it for their users; a super administrator can exempt a login (for the FRCS demo login).
 - A staff login used on the employee portal is asked for the code too. Portal-only employees, customers and API keys are unchanged.
