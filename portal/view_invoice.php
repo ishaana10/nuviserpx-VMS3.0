@@ -37,7 +37,7 @@ if ($sys_qry) {
 
 $fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationService($conn))->outputProblem($portal_tenant_id, 'invoice', $id) : null;
 
-// With FRCS receipts the page itself is not printed: the PDF gives the original once and a signed copy afterwards.
+// With FRCS receipts the page itself is not printed: the PDF carries them.
 $fiscalSigned = \App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->signedForInvoice($portal_tenant_id, $id);
 
 $status_class = [
@@ -62,7 +62,7 @@ $status_class = [
 <body onload="<?php echo isset($_GET['print']) && $fiscalHold === null && !$fiscalSigned ? 'window.print()' : '' ?>">
 <div class="container py-4">
 <?php if ($fiscalSigned && $fiscalHold === null): ?>
-    <div class="alert alert-info no-print">To print this invoice with its FRCS receipt, use Download PDF. The first download is the original; later ones are marked as a copy.</div>
+    <div class="alert alert-info no-print">To print this invoice with its FRCS receipt, use Download PDF.</div>
     <style>@media print { .container > * { display: none !important; } }</style>
 <?php endif; ?>
 <?php if ($fiscalHold !== null): ?>

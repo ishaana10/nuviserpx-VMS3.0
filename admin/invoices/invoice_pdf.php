@@ -20,7 +20,7 @@ if (\App\Support\Features::vms() && ($hold = (new \App\Services\FiscalisationSer
 }
 
 $svc = new \App\Services\InvoiceService($conn, $_settings);
-$pdf = $svc->pdf((int)($_GET['id'] ?? 0));
+$pdf = $svc->pdf((int)($_GET['id'] ?? 0), isset($_GET['download']));
 if ($pdf === null && $svc->pdfProblem !== '') {
     http_response_code(409);
     die(htmlspecialchars($svc->pdfProblem));

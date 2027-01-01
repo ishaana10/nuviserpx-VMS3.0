@@ -243,7 +243,7 @@ class PlatformBillingService
     }
 
     /** The same PDF the owner company prints from Sales, so the tenant sees exactly the sales invoice. */
-    public function invoicePdf(int $linkId): ?array
+    public function invoicePdf(int $linkId, bool $electronic = false): ?array
     {
         $inv = $this->viewable($linkId);
         if (!$inv) {
@@ -251,9 +251,9 @@ class PlatformBillingService
         }
         $svc = new InvoiceService($this->conn, $this->settings);
         if ($this->guard()) {
-            return $this->asOwner((int)$inv['tenant_id'], fn () => $svc->pdf((int)$inv['id']));
+            return $this->asOwner((int)$inv['tenant_id'], fn () => $svc->pdf((int)$inv['id'], $electronic));
         }
-        return $svc->pdfForPortal((int)$inv['id'], (int)$inv['party_id'], (int)$inv['tenant_id']);
+        return $svc->pdfForPortal((int)$inv['id'], (int)$inv['party_id'], (int)$inv['tenant_id'], $electronic);
     }
 
     /** A receipt for one payment that was applied to this invoice. */

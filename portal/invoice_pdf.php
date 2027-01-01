@@ -14,7 +14,7 @@ if (!$portalCtx) {
 }
 
 $svc = new \App\Services\InvoiceService($conn, $_settings);
-$pdf = $svc->pdfForPortal(\App\Support\Input::int($_GET['id'] ?? 0), (int)$portalCtx['party_id'], (int)$portalCtx['tenant_id']);
+$pdf = $svc->pdfForPortal(\App\Support\Input::int($_GET['id'] ?? 0), (int)$portalCtx['party_id'], (int)$portalCtx['tenant_id'], isset($_GET['download']));
 if ($pdf === null && $svc->pdfProblem !== '') {
     http_response_code(409);
     die('This invoice cannot be downloaded just yet. Please try again in a few minutes.');

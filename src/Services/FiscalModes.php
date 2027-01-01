@@ -318,17 +318,20 @@ trait FiscalModes
 
     /**
      * The fiscal receipts to print with an invoice: each signed sale and refund, as printable() gives it.
+     * A downloaded or emailed file ($electronic) is the original every time and sends nothing to FRCS.
      *
      * @return array{docs:list<array<string,mixed>>,claimed:list<int>,problem:?string}
      */
-    public function printSet(int $tenantId, int $invoiceId): array
+    public function printSet(int $tenantId, int $invoiceId, bool $electronic = false): array
     {
         $docs = $claimed = [];
         foreach ($this->signedForInvoice($tenantId, $invoiceId) as $d) {
             if ($d['invoice_type'] !== 'normal') {
                 continue;
             }
-            $p = $this->printable($tenantId, $d);
+            $p = $electronic
+                ? ['doc' => $d, 'claimed' => $this->claimOriginal($tenantId, (int)$d['id'])]
+                : $this->printable($tenantId, $d);
             if ($p['claimed']) {
                 $claimed[] = (int)$d['id'];
             }

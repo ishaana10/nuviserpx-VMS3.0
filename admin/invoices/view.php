@@ -91,7 +91,7 @@ $fiscalHold = \App\Support\Features::vms() ? (new \App\Services\FiscalisationSer
 // Signed by another system: cancelling here does not refund it with FRCS.
 $fiscalElsewhere = \App\Support\Features::vms() ? ((new \App\Services\FiscalisationService($conn))->externalNumbers((int)$tenant_id, [$id])[$id] ?? '') : '';
 
-// With FRCS receipts the page itself is not printed: the PDF gives the original once and a signed copy afterwards.
+// With FRCS receipts the page itself is not printed: the PDF carries them.
 $fiscalSigned = \App\Support\Features::vms() && (new \App\Services\FiscalisationService($conn))->signedForInvoice((int)$tenant_id, $id);
 
 $status_class = [
@@ -160,7 +160,7 @@ if ($fiscalSigned) {
 <?php endif; ?>
 <?php if ($fiscalSigned && $fiscalHold === null): ?>
 <style>@media print { #print-area { display: none !important; } .content-wrapper::before { content: "Use the Print Invoice button to print this invoice with its FRCS receipt."; } }</style>
-<p class="small text-muted no-print">The first print, PDF or email of this invoice is the original. After that, a signed FRCS copy marked "THIS IS NOT A FISCAL INVOICE" is given.</p>
+<p class="small text-muted no-print">Download and email always give the original invoice. View PDF and Print give the original once; after it has been issued they give a signed FRCS copy marked "THIS IS NOT A FISCAL INVOICE".</p>
 <?php endif; ?>
 <div class="card card-outline card-primary">
     <div class="card-header no-print d-flex justify-content-between align-items-center">

@@ -819,22 +819,22 @@ class InvoiceService
      * The invoice as a PDF for the signed-in staff member's company, or null when it is not found or the PDF cannot
      * be built. Never written to disk.
      */
-    public function pdf(int $id): ?array
+    public function pdf(int $id, bool $electronic = false): ?array
     {
         $tid = (int)$this->settings->active_tenant_id();
-        return $this->buildPdf($id, $tid, null, $this->settings->tenant_branding(), (string)$this->settings->currency_tag());
+        return $this->buildPdf($id, $tid, null, $this->settings->tenant_branding(), (string)$this->settings->currency_tag(), $electronic);
     }
 
     /**
      * The invoice PDF for a customer portal visitor: only that customer's own invoices, in the statuses the portal
      * shows (never drafts or cancelled), branded for the company that owns the invoice. Null when not theirs.
      */
-    public function pdfForPortal(int $id, int $partyId, int $tenantId): ?array
+    public function pdfForPortal(int $id, int $partyId, int $tenantId, bool $electronic = false): ?array
     {
-        return $this->buildPdf($id, $tenantId, $partyId, \App\Support\TenantDocFormat::letterhead($this->conn, $tenantId), (string)$this->settings->currency_tag($tenantId));
+        return $this->buildPdf($id, $tenantId, $partyId, \App\Support\TenantDocFormat::letterhead($this->conn, $tenantId), (string)$this->settings->currency_tag($tenantId), $electronic);
     }
 
-    private function buildPdf(int $id, int $tid, ?int $onlyPartyId, array $brand, string $currency): ?array
+    private function buildPdf(int $id, int $tid, ?int $onlyPartyId, array $brand, string $currency, bool $electronic): ?array
     {
         $this->pdfProblem = '';
         $this->issuedNow = [];
@@ -872,8 +872,8 @@ class InvoiceService
             if ($fiscal->outputProblem($tid, 'invoice', $id) !== null) {
                 return null;
             }
-            // The original once; after that the signed copy.
-            $set = $fiscal->printSet($tid, $id);
+            // On paper the original once and then the signed copy; a download or email is the original again.
+            $set = $fiscal->printSet($tid, $id, $electronic);
             if ($set['problem'] !== null) {
                 $this->pdfProblem = $set['problem'];
                 return null;
@@ -934,7 +934,7 @@ class InvoiceService
 
         // PDF copy built in memory and attached; if it cannot be built the email still goes out without it, except
         // for a fiscal invoice, where the PDF carries the FRCS receipt.
-        $pdf = $this->pdf($id);
+        $pdf = $this->pdf($id, true);
         if ($pdf === null && $this->fiscal()->documents((int)$tenant_id, 'invoice', (int)$id)) {
             return json_encode(['status' => 'failed', 'msg' => $this->pdfProblem ?: 'The fiscal receipt could not be built, so the invoice was not sent.']);
         }
