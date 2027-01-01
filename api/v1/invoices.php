@@ -217,6 +217,16 @@ if ($method === 'POST') {
         api_respond(400, ['status' => 'failed', 'message' => 'tax_amount is required when lines carry tax and fiscal signing is on.']);
     }
 
+    // Only tax rates received from FRCS may be sold (a sale signed elsewhere was checked by the system that signed it).
+    if (!$elsewhere && $fiscalSvc->enabled((int)$api_tenant_id)) {
+        foreach ((array)($input['items'] ?? []) as $it) {
+            $rate = (float)($input['tax_amount'] ?? 0) == 0.0 ? 0.0 : (float)($it['tax_rate'] ?? 0);
+            if ($why = $fiscalSvc->lineRateProblem((int)$api_tenant_id, $rate)) {
+                api_respond(400, ['status' => 'failed', 'message' => $why]);
+            }
+        }
+    }
+
     // Verify party belongs to this tenant
     $party_q = $conn->query("SELECT id, name, email FROM `party_list` WHERE id = '{$party_id}' AND tenant_id = '{$api_tenant_id}'");
     if (!$party_q || $party_q->num_rows === 0) {

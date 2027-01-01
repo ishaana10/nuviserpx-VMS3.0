@@ -63,6 +63,7 @@ final class FiscalInvoiceHtml
             . '<div class="col-md-4 text-center">' . $qr . '</div></div>'
             . $band($e($parts['end']))
             . ($q['messages'] !== '' ? '<p class="small">' . $e($q['messages']) . '</p>' : '')
+            . '<p class="small text-muted text-center mb-0">' . $e(PosIdentity::line((int)($doc['tenant_id'] ?? 0))) . '</p>'
             . '</div>';
     }
 }

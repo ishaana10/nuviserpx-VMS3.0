@@ -2,7 +2,7 @@
         <strong>Copyright © <?php echo date('Y') ?>. A property of <a href="https://nuvistechnologies.com.fj/ERPX" target="_blank">Nuvis Technologies</a>.</strong>
         All rights reserved.
         <div class="float-right d-none d-sm-inline-block">
-          <b><?php echo $_settings->info('short_name') ?></b> <?php echo class_exists('AppVersion') ? AppVersion::get('full') : 'v1.0' ?>
+          <b><?php echo $_settings->info('short_name') ?></b> <?php echo class_exists('AppVersion') ? AppVersion::get('full') : 'v1.0' ?><?php $posTenant = (int)$_settings->active_tenant_id(); echo \App\Support\Features::vms() ? ' &middot; ' . \App\Support\PosIdentity::MANUFACTURER . ' &middot; Serial ' . \App\Support\PosIdentity::serial($posTenant) : '' ?>
         </div>
       </footer>
     </div>
@@ -15,6 +15,20 @@
     <!-- Bootstrap 4 -->
     <script src="<?php echo base_url ?>plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
     <script src="<?php echo base_url ?>dist/js/nuvis-session.js?v=<?php echo $assetVer ?? 1 ?>"></script>
+    <?php if (\App\Support\Features::vms() && empty($_SESSION['vms_startup'][(int)$_settings->active_tenant_id()]['ok'])): ?>
+    <script>
+      // Upon operation start the POS and V-SDC authenticate each other; say so when they cannot.
+      fetch('<?php echo base_url ?>admin/vms_start.php', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.ok) return;
+        var box = document.createElement('div');
+        box.className = 'alert alert-warning m-3';
+        box.setAttribute('role', 'alert');
+        box.textContent = 'FRCS V-SDC could not be authenticated: ' + d.message + ' Sales cannot be signed until this is fixed.';
+        var main = document.querySelector('.content-wrapper');
+        if (main) main.insertBefore(box, main.firstChild);
+      }).catch(function () {});
+    </script>
+    <?php endif; ?>
     <script src="<?php echo base_url ?>dist/js/nuvis-notifications.js?v=<?php echo $assetVer ?? 1 ?>"></script>
     <!-- ChartJS -->
     <script src="<?php echo base_url ?>plugins/chart.js/Chart.min.js"></script>

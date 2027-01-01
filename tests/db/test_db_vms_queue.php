@@ -8,6 +8,7 @@ use App\Support\FiscalReceipt;
 
 [$c, $fake, $inv, $cn] = vms_world();
 $f = new F($c, 1, 'T');
+$f->refreshTaxRates(1);   // as "Test connection" does at setup; a company with no FRCS rates cannot sell
 $doc = fn (int $id, string $type = 'invoice') => vms_docs($c, $type, $id)[0] ?? [];
 $minutes = fn (int $id) => (int)$c->query("SELECT CEIL(TIMESTAMPDIFF(SECOND, NOW(), next_retry_at) / 60) FROM fiscal_documents WHERE source_type = 'invoice' AND source_id = $id")->fetch_row()[0];
 $list = fn () => $c->query('SELECT * FROM invoice_list WHERE tenant_id = 1')->fetch_all(MYSQLI_ASSOC);

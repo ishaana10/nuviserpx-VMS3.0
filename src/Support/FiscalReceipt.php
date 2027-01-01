@@ -124,6 +124,7 @@ final class FiscalReceipt
         if ($gtins !== '') {
             $out .= $pre($e($gtins));
         }
+        $out .= '<div style="font:11px \'Courier New\',Courier,monospace;text-align:center;color:#000;margin-top:4px">' . $e(PosIdentity::line((int)($doc['tenant_id'] ?? 0))) . '</div>';
         if ($p['url'] !== '') {
             $out .= '<div class="small text-center mt-1"><a href="' . $e($p['url']) . '" target="_blank" rel="noopener noreferrer">Verify this invoice with FRCS</a></div>';
         }

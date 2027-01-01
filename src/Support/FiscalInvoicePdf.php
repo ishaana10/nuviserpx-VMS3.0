@@ -295,6 +295,9 @@ final class FiscalInvoicePdf
             $pdf->SetFont($f, '', 9);
             $pdf->MultiCell(0, 4.6, $t($qrData['messages']));
         }
+        // Below the end of the fiscal invoice: which point of sale, version and serial issued it.
+        $pdf->SetFont($f, '', 7.5);
+        $pdf->Cell(0, 5, $t(PosIdentity::line((int)($doc['tenant_id'] ?? 0))), 0, 1, 'C');
         // FRCS asks for the buyer's signature on a copy of a refund.
         if ($doc['invoice_type'] === 'copy' && $doc['transaction_type'] === 'refund') {
             $need(14);

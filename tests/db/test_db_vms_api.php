@@ -42,6 +42,10 @@ $new = ['party_id' => 1, 'subtotal' => 100, 'tax_amount' => 15, 'total' => 115, 
 check('POST creates and signs', $code === 201 && ($j['fiscal']['status'] ?? '') === 'signed');
 if ($code !== 201) echo json_encode($j), "\n", file_get_contents("$tmp/err.log");
 [$code] = $req('PATCH', "?id=$id", ['total' => 1]);
+$bad = $new; $bad['tax_amount'] = 13; $bad['total'] = 113; $bad['items'][0]['tax_rate'] = 13;
+$before = (int)$c->query('SELECT COUNT(*) FROM invoice_list')->fetch_row()[0];
+[$code2, $j2] = $req('POST', '', $bad);
+check('POST at a tax rate FRCS has not sent is refused and saves nothing: ' . ($j2['message'] ?? ''), $code2 === 400 && (int)$c->query('SELECT COUNT(*) FROM invoice_list')->fetch_row()[0] === $before);
 check('PATCH of a signed invoice is 409 and changes nothing', $code === 409 && (float)$c->query("SELECT total FROM invoice_list WHERE id=$id")->fetch_row()[0] === 115.0);
 [$code] = $req('DELETE', "?id=$id");
 check('DELETE of a signed invoice is 409', $code === 409 && $c->query("SELECT 1 FROM invoice_list WHERE id=$id")->num_rows === 1);
