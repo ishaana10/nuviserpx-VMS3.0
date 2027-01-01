@@ -64,9 +64,20 @@ check('a refund at the rate of the original sale is still accepted: ' . ($res['m
 
 /* ---- serial number and version ---- */
 $v = \App\Support\AppVersion::get('version');
-check('each company has a POS serial number', PosIdentity::serial(1) === 'NVX-000001' && PosIdentity::serial(42) === 'NVX-000042');
+$GLOBALS['conn'] = $c;   // as config.php leaves it for every page
+$c->query("UPDATE tenants SET date_created = '2027-01-15 09:00:00' WHERE id = 1");
+$c->query("INSERT INTO tenants (id, name, date_created) VALUES (42, 'Later Co', '2027-03-02 09:00:00')");
+check('the serial is the month and year the company joined, then its number: ' . PosIdentity::serial(1), PosIdentity::serial(1) === 'NVX-012027-001' && PosIdentity::serial(42) === 'NVX-032027-042');
 $line = PosIdentity::line(1);
-check('the identity line names the maker, version and serial', str_contains($line, 'Nuvis Technologies') && str_contains($line, $v) && str_contains($line, 'NVX-000001'));
+check('the identity line names the maker, version and serial', str_contains($line, 'Nuvis Technologies') && str_contains($line, $v) && str_contains($line, 'NVX-012027-001'));
 $doc = vms_docs($c, 'invoice', $id)[0];
 $html = \App\Support\FiscalReceipt::html($doc);
-check('the till receipt shows it below the FRCS text', str_contains($html, 'NVX-000001') && strpos($html, 'NVX-000001') > strrpos($html, '</pre>'));
+check('the till receipt shows it below the FRCS text', str_contains($html, 'NVX-012027-001') && strpos($html, 'NVX-012027-001') > strrpos($html, '</pre>'));
+
+/* ---- the till receipt keeps the invoice number when the POS Number line carries the accreditation ---- */
+putenv('VMS_ACCREDITATION_NO=00/3.2.18');
+$r = vms_invoice($inv, [['Widget', 1, 10, 12.5]]);
+$no = $one = $c->query('SELECT invoice_no FROM invoice_list WHERE id = ' . (int)$r['id'])->fetch_row()[0];
+check('the POS number sent is the accreditation number and version', ($fake->lastBody()['invoiceNumber'] ?? '') === '00/3.2.18');
+$html = \App\Support\FiscalReceipt::html(vms_docs($c, 'invoice', (int)$r['id'])[0]);
+check('the till receipt shows the invoice number below the FRCS text', str_contains($html, 'Invoice no: ' . $no) && strpos($html, 'Invoice no: ') > strrpos($html, '</pre>'));
