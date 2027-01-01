@@ -73,3 +73,11 @@ check('the identity line names the maker, version and serial', str_contains($lin
 $doc = vms_docs($c, 'invoice', $id)[0];
 $html = \App\Support\FiscalReceipt::html($doc);
 check('the till receipt shows it below the FRCS text', str_contains($html, 'NVX-012027-001') && strpos($html, 'NVX-012027-001') > strrpos($html, '</pre>'));
+
+/* ---- the till receipt keeps the invoice number when the POS Number line carries the accreditation ---- */
+putenv('VMS_ACCREDITATION_NO=00/3.2.18');
+$r = vms_invoice($inv, [['Widget', 1, 10, 12.5]]);
+$no = $one = $c->query('SELECT invoice_no FROM invoice_list WHERE id = ' . (int)$r['id'])->fetch_row()[0];
+check('the POS number sent is the accreditation number and version', ($fake->lastBody()['invoiceNumber'] ?? '') === '00/3.2.18');
+$html = \App\Support\FiscalReceipt::html(vms_docs($c, 'invoice', (int)$r['id'])[0]);
+check('the till receipt shows the invoice number below the FRCS text', str_contains($html, 'Invoice no: ' . $no) && strpos($html, 'Invoice no: ') > strrpos($html, '</pre>'));

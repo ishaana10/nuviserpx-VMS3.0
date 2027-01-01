@@ -124,10 +124,33 @@ final class FiscalReceipt
         if ($gtins !== '') {
             $out .= $pre($e($gtins));
         }
+        if (($no = self::documentNo($doc)) !== '') {
+            $out .= '<div style="font:11px \'Courier New\',Courier,monospace;text-align:center;color:#000;margin-top:4px">' . $e($no) . '</div>';
+        }
         $out .= '<div style="font:11px \'Courier New\',Courier,monospace;text-align:center;color:#000;margin-top:4px">' . $e(PosIdentity::line((int)($doc['tenant_id'] ?? 0))) . '</div>';
         if ($p['url'] !== '') {
             $out .= '<div class="small text-center mt-1"><a href="' . $e($p['url']) . '" target="_blank" rel="noopener noreferrer">Verify this invoice with FRCS</a></div>';
         }
         return '<div class="nv-fiscal-receipt" style="display:inline-block;min-width:42ch;max-width:100%;overflow-x:auto;background:#fff;text-align:left;padding:8px;border:1px solid #cbd5e1;margin:0 8px 8px 0;vertical-align:top;page-break-inside:avoid">' . $out . '</div>';
+    }
+
+    /** The ERP's own number for what was sold: the POS Number line carries the accreditation once there is one. */
+    private static function documentNo(array $doc): string
+    {
+        $id = (int)($doc['source_id'] ?? 0);
+        $from = [
+            'invoice' => ['Invoice no', 'invoice_list', 'invoice_no', 'id'],
+            'credit_note' => ['Credit note no', 'credit_notes', 'note_no', 'id'],
+            'advance' => ['Receipt no', 'payment_list', 'payment_no', 'id'],
+            'sales_order' => ['Order no', 'sales_order_list', 'order_no', 'id'],
+        ][(string)($doc['source_type'] ?? '')] ?? null;
+        $db = $GLOBALS['conn'] ?? null;   // set by config.php; the receipt renderers are given no connection
+        if (!$from || !$db instanceof \mysqli) {
+            return '';
+        }
+        [$label, $table, $column, $key] = $from;
+        $q = $db->query("SELECT {$column} FROM {$table} WHERE {$key} = {$id} AND tenant_id = " . (int)($doc['tenant_id'] ?? 0));
+        $no = (string)($q ? ($q->fetch_row()[0] ?? '') : '');
+        return $no === '' ? '' : $label . ': ' . $no;
     }
 }
