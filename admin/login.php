@@ -54,6 +54,33 @@
           <p class="nv-other">Employee viewing payslips? <a href="<?php echo base_url ?>portal/employee_login.php" class="nv-link">Employee Portal</a></p>
         </div>
 
+        <!-- Two-factor: the second step of signing in -->
+        <div id="tfa-view" style="display: none;">
+          <h2 class="nv-h">Two-factor sign-in</h2>
+          <div id="tfa-setup" style="display: none;">
+            <p class="nv-sub">Your account needs two-factor sign-in. Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator or similar), then enter the 6-digit code it shows.</p>
+            <div class="nv-center"><img id="tfa-qr" alt="QR code for your authenticator app" width="200" height="200"></div>
+            <p class="nv-sub">Cannot scan it? Type this key into the app:<br><strong id="tfa-key" style="word-spacing:4px"></strong></p>
+          </div>
+          <p class="nv-sub" id="tfa-ask">Enter the 6-digit code from your authenticator app, or one of your backup codes.</p>
+          <form id="tfa-frm" action="" method="post">
+            <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
+            <div class="nv-field">
+              <label for="tfa_code">Code</label>
+              <input type="text" class="nv-input nv-otp" id="tfa_code" name="code" maxlength="20" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
+            </div>
+            <button type="submit" class="nv-btn">Verify and sign in</button>
+            <div class="nv-center"><a href="javascript:void(0)" id="tfa-cancel" class="nv-link"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Back to sign in</a></div>
+          </form>
+        </div>
+
+        <div id="tfa-codes-view" style="display: none;">
+          <h2 class="nv-h">Save your backup codes</h2>
+          <p class="nv-sub">Each code signs you in once if you do not have your phone. They are shown only now: write them down or print them and keep them somewhere safe.</p>
+          <pre id="tfa-codes" class="nv-note" style="font-size:1.05rem"></pre>
+          <a href="<?php echo base_url ?>admin/" class="nv-btn d-block text-center">I have saved them, continue</a>
+        </div>
+
         <!-- Forgot Password View -->
         <div id="forgot-view" style="display: none;">
           <h2 class="nv-h">Reset your password</h2>
@@ -138,6 +165,8 @@
         success:function(resp){
           if(resp.status == 'success'){
             location.href = _base_url_ + 'admin/';
+          }else if(resp.status == 'two_factor'){
+            showSecondStep(resp.mode);
           }else if(resp.status == 'locked'){
             alert_toast(resp.msg || "Too many failed attempts. Try again later.",'error');
             end_loader();
@@ -150,6 +179,63 @@
           }
         }
       });
+    });
+
+    var tfaMode = 'verify';
+    function tfaPost(action, data, done){
+      start_loader();
+      $.ajax({
+        url:_base_url_+'classes/Login.php?f='+action,
+        method:'POST',
+        data:data,
+        dataType:'json',
+        error:function(){ alert_toast("An error occurred",'error'); end_loader(); },
+        success:function(resp){ end_loader(); done(resp); }
+      });
+    }
+    function backToPassword(msg){
+      $('#tfa-view').hide();
+      $('#login_password').val('');
+      $('#login-view').show();
+      if(msg){ alert_toast(msg,'error'); }
+    }
+    function showSecondStep(mode){
+      tfaMode = mode;
+      $('#login-view').hide();
+      $('#tfa_code').val('');
+      $('#tfa-setup').toggle(mode === 'enrol');
+      $('#tfa-ask').toggle(mode !== 'enrol');
+      $('#tfa-view').show();
+      end_loader();
+      if(mode !== 'enrol'){ $('#tfa_code').focus(); return; }
+      tfaPost('two_factor_setup', $('#tfa-frm').serialize(), function(resp){
+        if(resp.status !== 'success'){ backToPassword(resp.msg); return; }
+        $('#tfa-qr').attr('src', resp.qr);
+        $('#tfa-key').text(resp.key);
+        $('#tfa_code').focus();
+      });
+    }
+    $('#tfa-frm').submit(function(e){
+      e.preventDefault();
+      tfaPost(tfaMode === 'enrol' ? 'two_factor_enrol' : 'two_factor', $(this).serialize(), function(resp){
+        if(resp.status === 'success'){
+          if(resp.backup_codes){
+            $('#tfa-codes').text(resp.backup_codes.join("\n"));
+            $('#tfa-view').hide();
+            $('#tfa-codes-view').show();
+          }else{
+            location.href = _base_url_ + 'admin/';
+          }
+        }else if(resp.status === 'expired'){
+          backToPassword(resp.msg);
+        }else{
+          alert_toast(resp.msg || "An error occurred",'error');
+          $('#tfa_code').val('').focus();
+        }
+      });
+    });
+    $('#tfa-cancel').click(function(){
+      tfaPost('two_factor_cancel', $('#tfa-frm').serialize(), function(){ backToPassword(); });
     });
 
     $('#forgot-frm').submit(function(e){

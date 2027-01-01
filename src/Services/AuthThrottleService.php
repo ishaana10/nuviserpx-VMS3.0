@@ -29,6 +29,7 @@ class AuthThrottleService
         'customer_reset' => ['pair' => 5, 'user' => 20, 'ip' => 30],
         'otp_request' => ['pair' => 3, 'user' => 5,  'ip' => 10],
         'otp_verify'  => ['pair' => 5, 'user' => 10, 'ip' => 20],
+        'two_factor'  => ['pair' => 5, 'user' => 10, 'ip' => 30],
     ];
 
     public function __construct(private readonly mysqli $conn) {}

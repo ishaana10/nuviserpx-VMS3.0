@@ -62,6 +62,7 @@ foreach($user->fetch_array() as $k =>$v){
 			<div class="col-md-12">
 				<div class="row">
 					<button class="btn btn-sm btn-primary" form="manage-user">Update</button>
+					<a class="btn btn-sm btn-default border ml-2" href="./?page=user/two_factor"><i class="fas fa-shield-alt mr-1"></i> Two-factor sign-in</a>
 				</div>
 			</div>
 		</div>

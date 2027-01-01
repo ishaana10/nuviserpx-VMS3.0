@@ -55,6 +55,14 @@ require_once(__DIR__ . '/_auth_top.php');
           </div>
           <button type="submit" class="nv-btn">Sign in</button>
         </form>
+        <form id="emp-2fa-frm" action="" method="post" style="display:none">
+          <input type="hidden" name="csrf_token" value="<?php echo $_settings->csrf_token() ?>">
+          <div class="nv-field">
+            <label for="emp_code">Code from your authenticator app, or a backup code</label>
+            <input type="text" class="nv-input nv-otp" id="emp_code" name="code" maxlength="20" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <button type="submit" class="nv-btn">Verify and sign in</button>
+        </form>
 <?php endif; ?>
         <p class="nv-other">Looking for company accounts? <a href="<?php echo base_url ?>admin/login.php" class="nv-link">Staff sign-in</a></p>
 <?php require_once(__DIR__ . '/_auth_bottom.php'); ?>
@@ -71,6 +79,7 @@ require_once(__DIR__ . '/_auth_top.php');
             error: function(){ alert_toast("An error occurred", 'error'); end_loader(); },
             success: function(resp){
               if(resp.status == 'success'){ location.href = _base_url_ + 'portal/employee.php'; }
+              else if(resp.status == 'two_factor'){ end_loader(); $('#emp-login-frm').hide(); $('#emp-2fa-frm').show(); $('#emp_code').focus(); }
               else { alert_toast(resp.msg || "Could not sign in", 'error'); end_loader(); }
             }
           });
@@ -78,6 +87,20 @@ require_once(__DIR__ . '/_auth_top.php');
       }
       wire('#emp-login-frm', 'employee_portal_login');
       wire('#activate-frm', 'employee_portal_activate');
+      $('#emp-2fa-frm').submit(function(e){
+        e.preventDefault();
+        start_loader();
+        $.ajax({
+          url: _base_url_ + 'classes/Login.php?f=portal_two_factor', method: 'POST', data: $(this).serialize(), dataType: 'json',
+          error: function(){ alert_toast("An error occurred", 'error'); end_loader(); },
+          success: function(resp){
+            if(resp.status == 'success'){ location.href = _base_url_ + 'portal/employee.php'; return; }
+            alert_toast(resp.msg || "Could not sign in", 'error'); end_loader();
+            if(resp.status == 'expired'){ $('#emp-2fa-frm').hide(); $('#emp-login-frm').show(); }
+            $('#emp_code').val('');
+          }
+        });
+      });
     });
   </script>
 </body>

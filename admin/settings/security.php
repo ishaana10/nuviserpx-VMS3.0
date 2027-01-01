@@ -26,6 +26,7 @@
                         <option value="admins" <?= $_settings->info('sec_2fa_enforcement') == 'admins' ? 'selected' : '' ?>>Mandatory for Administrators & Super Users</option>
                         <option value="all" <?= $_settings->info('sec_2fa_enforcement') == 'all' ? 'selected' : '' ?>>Mandatory for All Staff & System Users</option>
                     </select>
+                    <small class="text-muted d-block">Applies at the next sign-in: people already signed in are not signed out. A company administrator is a user whose role can manage users. Each person sets it up with an authenticator app.</small>
                 </div>
                 <div class="col-md-6 form-group">
                     <label for="sec_session_timeout" class="font-weight-bold text-dark text-sm">Session Inactivity Timeout Limit</label>
@@ -108,6 +109,11 @@ $(document).ready(function(){
                 end_loader();
             },
             success: function(resp){
+                if(resp && resp.status === 'failed'){
+                    alert_toast(resp.msg, "error");
+                    end_loader();
+                    return;
+                }
                 alert_toast("Security policy successfully updated.", "success");
                 end_loader();
             }

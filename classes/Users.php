@@ -343,6 +343,7 @@ Class Users extends DBConnection {
 			$avatar = explode("?", (string)$row['avatar'])[0];
 			$this->settings->set_flashdata('success','User Details successfully deleted.');
 			$this->settings->log_audit('Delete User','User Management',"Deleted user #{$id}.");
+			(new \App\Services\TwoFactorService($this->conn))->deleteUser($id);
 			if(!empty($avatar) && is_file(base_app.$avatar))
 				unlink(base_app.$avatar);
 			$resp['status'] = 'success';

@@ -28,7 +28,7 @@ ob_start();
             <?php
               // Page heading: breadcrumb + title derived from the current page.
               if($page !== 'home'){
-                $nvNames = ['crm' => 'CRM', 'hr' => 'HR', 'api_keys' => 'API Keys'];
+                $nvNames = ['crm' => 'CRM', 'hr' => 'HR', 'api_keys' => 'API Keys', 'two_factor' => 'Two-factor Sign-in'];
                 $nvSegs = $page === \App\Support\PageRoute::INVALID ? [] : array_values(array_filter(explode('/', $page), fn($s) => $s !== '' && $s !== 'index'));
                 if($nvSegs){
                   $nvLast = count($nvSegs) - 1;

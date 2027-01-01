@@ -34,6 +34,7 @@ class SystemSettings extends DBConnection{
 		return true;
 	}
 	function update_settings_info(){
+		if ($why = \App\Services\TwoFactorService::settingProblem($_POST)) return json_encode(['status' => 'failed', 'msg' => $why]);
 		$data = "";
 		foreach ($_POST as $key => $value) {
 			// Redis is set up on Developer > Git Update only (RedisSettingsService), never through the general save.
@@ -277,6 +278,7 @@ class SystemSettings extends DBConnection{
 		return $c === '' ? '' : ' (' . htmlspecialchars($c) . ')';
 	}
 	function sess_des(){
+		unset($_SESSION['2fa_pending'], $_SESSION['2fa_setup']);
 		if(isset($_SESSION['userdata'])){
 				unset($_SESSION['userdata']);
 			return true;
@@ -338,7 +340,8 @@ class SystemSettings extends DBConnection{
 			}
 		}
 
-		return ['name' => 'Standard Staff', 'permissions' => ['invoices_view', 'payments_view', 'products_view', 'sales_orders_view', 'employees_view', 'payroll_view', 'leaves_view', 'leaves_create', 'attendance_view']];
+		if (!class_exists(\App\Support\Permissions::class)) require_once __DIR__ . '/../src/Support/Permissions.php';
+		return ['name' => 'Standard Staff', 'permissions' => \App\Support\Permissions::DEFAULT_STAFF];
 	}
 
 	/**

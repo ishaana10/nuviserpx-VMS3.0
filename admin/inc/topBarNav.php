@@ -170,6 +170,7 @@ if(preg_match_all('/class="dropdown-item[^"]*"/', $__create_html) > 0) echo $__c
                     <?php if(isset($__ui)): ?><a class="dropdown-item" href="#" data-nv-open="personalise"><span class="fa fa-palette"></span> Personalise</a><?php endif; ?>
                     <div class="dropdown-divider"></div>
                     <a class="dropdown-item" href="<?php echo base_url.'admin/?page=user/change_password' ?>"><span class="fas fa-key"></span> Change Password</a>
+                    <a class="dropdown-item" href="<?php echo base_url.'admin/?page=user/two_factor' ?>"><span class="fas fa-shield-alt"></span> Two-factor sign-in</a>
                     <div class="dropdown-divider"></div>
                     <a class="dropdown-item" href="<?php echo base_url.'/classes/Login.php?f=logout&csrf_token='.$_settings->csrf_token() ?>"><span class="fas fa-sign-out-alt"></span> Logout</a>
                   </div>

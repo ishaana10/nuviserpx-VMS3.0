@@ -49,6 +49,13 @@ if(isset($meta['employee_id']) && (int)$meta['employee_id'] > 0){
 			<i class="fas <?= isset($_GET['id']) ? 'fa-user-edit text-primary' : 'fa-user-plus text-success' ?> mr-2"></i>
 			<?= isset($_GET['id']) ? 'Edit System User Profile' : 'Create New System User' ?>
 		</h4>
+		<?php if(!empty($meta['id'])):
+			$__tf = new \App\Services\TwoFactorService($conn);
+			try { $__exempt = $__tf->isExempt((int)$meta['id']); $__on = $__tf->isEnrolled((int)$meta['id']); } catch (\RuntimeException $e) { $__exempt = $__on = false; }
+		?>
+			<?php if($__exempt): ?><span class="badge badge-danger float-right"><i class="fas fa-exclamation-triangle mr-1"></i>Exempt from two-factor sign-in</span>
+			<?php elseif($__on): ?><span class="badge badge-success float-right"><i class="fas fa-shield-alt mr-1"></i>Two-factor sign-in is on</span><?php endif; ?>
+		<?php endif; ?>
 	</div>
 	<div class="card-body">
 		<div class="container-fluid">

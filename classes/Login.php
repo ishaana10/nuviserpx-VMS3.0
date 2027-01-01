@@ -82,29 +82,20 @@ class Login extends DBConnection {
 			}
 
 			if ($authenticated) {
-				session_regenerate_id(true);
-
-				foreach($res as $k => $v){
-					if(!is_numeric($k) && $k != 'password'){
-						$this->settings->set_userdata($k, $v);
-					}
-				}
-				$this->settings->set_userdata('login_type', 1);
 				$throttle->clear('login', $username);
-
-				// Update last_login timestamp
-				$ll = $this->conn->prepare("UPDATE `users` SET `last_login` = NOW() WHERE id = ?");
-				$ll->bind_param('i', $res['id']);
-				$ll->execute();
-
-				// Record successful login in audit trail
-				$nv_ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-				$nv_tier = ((int)($res['type'] ?? 0) === 1) ? ' [SUPER ADMIN]' : '';
-				$this->settings->log_audit("User Login", "Authentication", "User '{$res['username']}' logged in successfully{$nv_tier} from {$nv_ip}.");
-				$this->notifyBell(function($n) use ($res, $nv_ip){
-					$n->loginSucceeded((int)$res['tenant_id'], (int)$res['id'], (string)$res['username'], $nv_ip);
-				});
-
+				try {
+					$need = $this->twoFactor()->requirement((int)$res['id']);
+				} catch (\RuntimeException $e) {
+					return $this->unavailable($e);
+				}
+				if ($need !== 'none') {
+					// The password was right but there is no session yet: only a marker that the code step reads.
+					$stored = $this->conn->query("SELECT password FROM users WHERE id = " . (int)$res['id'])->fetch_row()[0];
+					unset($_SESSION['userdata']);
+					\App\Services\TwoFactorService::startPending('2fa_pending', (int)$res['id'], (string)$stored);
+					return json_encode(array('status'=>'two_factor', 'mode'=>$need));
+				}
+				$this->startStaffSession($res);
 				return json_encode(array('status'=>'success'));
 			}
 		}
@@ -128,6 +119,143 @@ class Login extends DBConnection {
 		$throttle->record('login', $username);
 
 		return json_encode(array('status'=>'incorrect'));
+	}
+	/** The only place a staff session is made: after the password, and after the code when one is due. */
+	private function startStaffSession(array $res): void{
+		session_regenerate_id(true);
+		unset($_SESSION['userdata'], $_SESSION['2fa_pending'], $_SESSION['2fa_setup']);
+		foreach($res as $k => $v){
+			if(!is_numeric($k) && $k != 'password'){
+				$this->settings->set_userdata($k, $v);
+			}
+		}
+		$this->settings->set_userdata('login_type', 1);
+
+		// Update last_login timestamp
+		$ll = $this->conn->prepare("UPDATE `users` SET `last_login` = NOW() WHERE id = ?");
+		$ll->bind_param('i', $res['id']);
+		$ll->execute();
+
+		// Record successful login in audit trail
+		$nv_ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+		$nv_tier = ((int)($res['type'] ?? 0) === 1) ? ' [SUPER ADMIN]' : '';
+		$this->settings->log_audit("User Login", "Authentication", "User '{$res['username']}' logged in successfully{$nv_tier} from {$nv_ip}.");
+		$this->notifyBell(function($n) use ($res, $nv_ip){
+			$n->loginSucceeded((int)$res['tenant_id'], (int)$res['id'], (string)$res['username'], $nv_ip);
+		});
+	}
+
+	/* ---- the second step of a sign-in (two-factor) ---- */
+	private function twoFactor(){
+		return new \App\Services\TwoFactorService($this->conn);
+	}
+	private function unavailable(\Throwable $e): string{
+		error_log('[two-factor] ' . $e->getMessage());
+		return json_encode(['status' => 'failed', 'msg' => 'Sign-in could not be completed. Please try again, or contact your administrator.']);
+	}
+	private function expired(): string{
+		unset($_SESSION['2fa_setup']);
+		return json_encode(['status' => 'expired', 'msg' => 'Your sign-in timed out. Enter your password again.']);
+	}
+	private function typedCode(): string{
+		return is_string($_POST['code'] ?? null) ? substr($_POST['code'], 0, 40) : '';
+	}
+	/**
+	 * Who is half signed in under $key and still may be. Returns the user row, or the reply to send instead.
+	 * $need is what this request does: 'verify' a code or 'enrol'.
+	 * @return array|string
+	 */
+	private function pendingStep(string $key, string $need){
+		$tfa = $this->twoFactor();
+		$uid = $tfa->pendingUser($key);
+		if($uid === null){
+			return $this->expired();
+		}
+		$res = $this->conn->query("SELECT * FROM users WHERE id = " . $uid)->fetch_assoc();
+		if((int)$res['status'] !== 1 || ((int)$res['type'] !== 1 && \App\Support\TenantAccess::closed($this->conn, (int)$res['tenant_id']))){
+			unset($_SESSION[$key]);
+			return json_encode(['status' => 'failed', 'msg' => 'This account cannot sign in. Please contact your administrator.']);
+		}
+		$now = $tfa->requirement($uid);
+		if($now === 'none'){ // the rule changed meanwhile: start again with the password
+			unset($_SESSION[$key]);
+			return $this->expired();
+		}
+		return $now === $need ? $res : json_encode(['status' => 'failed', 'msg' => 'That step is not available. Please sign in again.']);
+	}
+	/** One guess under the per-account limit; null when it was right, else the reply to send. */
+	private function guess(array $res, callable $check): ?string{
+		$tfa = $this->twoFactor();
+		$r = $tfa->attempt((int)$res['id'], \App\Services\AuthThrottleService::clientIp(), $check);
+		if($r['status'] === 'ok'){
+			return null;
+		}
+		if($r['status'] === 'locked'){
+			return json_encode(['status' => 'locked', 'retry_after' => $r['wait'], 'msg' => 'Too many wrong codes. Try again in ' . \App\Services\AuthThrottleService::waitText($r['wait']) . '.']);
+		}
+		$tfa->audit((int)$res['tenant_id'], (int)$res['id'], 'Two-Factor Failed Code', "Wrong two-factor code after a correct password for '{$res['username']}'.");
+		return json_encode(['status' => 'incorrect', 'msg' => 'That code is not right.']);
+	}
+	private function checkCode(array $res): ?string{
+		$how = null;
+		$no = $this->guess($res, function() use ($res, &$how){
+			$how = $this->twoFactor()->verifyCode((int)$res['id'], $this->typedCode());
+			return $how !== null;
+		});
+		if($how === 'backup'){
+			$this->twoFactor()->audit((int)$res['tenant_id'], (int)$res['id'], 'Two-Factor Backup Code Used', "Backup code used by '{$res['username']}'.");
+		}
+		return $no;
+	}
+	public function two_factor(){
+		$res = $this->pendingStep('2fa_pending', 'verify');
+		if(!is_array($res)){ return $res; }
+		if(($no = $this->checkCode($res)) !== null){ return $no; }
+		$this->startStaffSession($res);
+		return json_encode(['status' => 'success']);
+	}
+	public function two_factor_setup(){
+		$res = $this->pendingStep('2fa_pending', 'enrol');
+		if(!is_array($res)){ return $res; }
+		$secret = \App\Services\TwoFactorService::setupSecret((int)$res['id'], true);
+		return json_encode(['status' => 'success'] + \App\Services\TwoFactorService::setupView($secret, (string)$res['username'], (string)$this->settings->info('name')));
+	}
+	public function two_factor_enrol(){
+		$res = $this->pendingStep('2fa_pending', 'enrol');
+		if(!is_array($res)){ return $res; }
+		$secret = \App\Services\TwoFactorService::setupSecret((int)$res['id']);
+		if($secret === null){
+			return json_encode(['status' => 'failed', 'msg' => 'The set-up timed out. Sign in again.']);
+		}
+		$codes = null;
+		$no = $this->guess($res, function() use ($res, $secret, &$codes){
+			$codes = $this->twoFactor()->enrol((int)$res['id'], $secret, $this->typedCode());
+			return $codes !== null;
+		});
+		if($no !== null){ return $no; }
+		$this->twoFactor()->audit((int)$res['tenant_id'], (int)$res['id'], 'Two-Factor Enabled', "Two-factor sign-in set up by '{$res['username']}' while signing in.");
+		$this->startStaffSession($res);
+		return json_encode(['status' => 'success', 'backup_codes' => $codes]);
+	}
+	public function two_factor_cancel(){
+		unset($_SESSION['2fa_pending'], $_SESSION['2fa_portal_pending'], $_SESSION['2fa_setup']);
+		return json_encode(['status' => 'success']);
+	}
+	/** The code step for a staff login signing in to the employee portal. Never opens the main app. */
+	public function portal_two_factor(){
+		$res = $this->pendingStep('2fa_portal_pending', 'verify');
+		if(!is_array($res)){ return $res; }
+		$portal = new \App\Services\EmployeePortalService($this->conn, $this->settings);
+		$staff = $portal->staffAccount((int)$res['id']);
+		if($staff === null){
+			unset($_SESSION['2fa_portal_pending']);
+			return json_encode(['status' => 'failed', 'msg' => 'This account cannot sign in to the portal. Please contact the company.']);
+		}
+		if(($no = $this->checkCode($res)) !== null){ return $no; }
+		session_regenerate_id(true);
+		unset($_SESSION['2fa_portal_pending']);
+		$_SESSION['employee_portal'] = $portal->signInStaff($staff, \App\Services\AuthThrottleService::clientIp());
+		return json_encode(['status' => 'success']);
 	}
 	public function logout(){
 		$u_name = $this->settings->userdata('username') ?: 'User';
@@ -285,7 +413,8 @@ class Login extends DBConnection {
 $action = !isset($_GET['f']) ? 'none' : strtolower($_GET['f']);
 $auth = new Login();
 // The forms must POST with the page's security token. Answered so that the form can show the message.
-if (in_array($action, ['login', 'client_login', 'request_otp', 'reset_password_otp'], true)
+$nv_code_steps = ['two_factor', 'two_factor_setup', 'two_factor_enrol', 'two_factor_cancel', 'portal_two_factor'];
+if (in_array($action, array_merge(['login', 'client_login', 'request_otp', 'reset_password_otp'], $nv_code_steps), true)
 	&& ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$_settings->verify_csrf())) {
 	if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); }
 	echo json_encode(['status' => 'failed', 'msg' => 'This page has expired. Refresh it and try again.']);
@@ -296,6 +425,15 @@ if (in_array($action, ['logout', 'client_logout'], true)
 	&& (!empty($_SESSION['userdata']) || !empty($_SESSION['customer_portal']) || !empty($_SESSION['employee_portal']))
 	&& !hash_equals($_settings->csrf_token(), is_string($_GET['csrf_token'] ?? null) ? $_GET['csrf_token'] : '')) {
 	redirect($action === 'client_logout' ? 'portal/' : 'admin/');
+	exit;
+}
+if (in_array($action, $nv_code_steps, true)) {
+	try {
+		echo $auth->$action();
+	} catch (\RuntimeException $e) {
+		error_log('[two-factor] ' . $e->getMessage());
+		echo json_encode(['status' => 'failed', 'msg' => 'Sign-in could not be completed. Please try again, or contact your administrator.']);
+	}
 	exit;
 }
 switch ($action) {

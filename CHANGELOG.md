@@ -3,6 +3,18 @@
 All notable changes to Nuvis ERPX. Versions are stamped automatically on each
 release build (see `src/Support/AppVersion.php`); dates are Fiji time.
 
+## [Unreleased] - 2027-01-02
+
+### Two-factor sign-in (authenticator app)
+
+- Settings > Security "Two-Factor Authentication Requirement" now does something: Disabled (the default), Optional, Mandatory for administrators (super administrators and anyone whose role can manage users) or Mandatory for all staff. Check the saved value before deploying: a choice saved while the setting had no effect applies from now on.
+- After the password, a code from an authenticator app (or one of ten single-use backup codes) is asked for. Where it is mandatory and not yet set up, it is set up during sign-in.
+- A change of policy applies at each person's next sign-in. People who are already signed in are not signed out.
+- Each user sets it up under their name > Two-factor sign-in. Administrators can reset it for their users; a super administrator can exempt a login (for the FRCS demo login).
+- A staff login used on the employee portal is asked for the code too. Portal-only employees, customers and API keys are unchanged.
+- Locked out: run `php bin/reset-2fa.php <username>` on the server.
+- Needs database update 073. Set APP_KEY in .env before anyone sets this up: authenticator secrets are encrypted with it, and changing it (or, without it, the database password) means resetting everyone.
+
 ## [3.2.0] - 2026-12-30
 
 - Start of the VMS 3.0 line, copied from Nuvis ERPX 2.0.351. FRCS VMS is still switched off.

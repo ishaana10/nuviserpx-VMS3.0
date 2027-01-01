@@ -62,7 +62,14 @@
 								{$where_clause}
 								ORDER BY concat(u.firstname,' ',u.lastname) ASC ");
 
+							// Two-factor state of the listed users (the table is absent until the database update has run).
+							$tfa = [];
+							$tq = $conn->query("SELECT user_id, secret IS NOT NULL AS is_on, exempt FROM user_two_factor");
+							while($tq && ($t = $tq->fetch_assoc())){ $tfa[(int)$t['user_id']] = $t; }
+
 							while($row = $qry->fetch_assoc()):
+								$tfa_on = !empty($tfa[(int)$row['id']]['is_on']);
+								$tfa_exempt = !empty($tfa[(int)$row['id']]['exempt']) && $row['type'] != 1;
 								$role_label = ($row['type'] == 1) ? "Super Administrator" : (!empty($row['role_name']) ? $row['role_name'] : "Standard Staff");
 						?>
 							<tr>
@@ -113,6 +120,11 @@
 									<?php else: ?>
 										<span class="badge badge-warning px-2 py-1"><i class="fas fa-clock mr-1"></i> Unverified</span>
 									<?php endif; ?>
+									<?php if($tfa_exempt): ?>
+										<span class="badge badge-danger d-block mt-1" title="Signs in with the password only"><i class="fas fa-exclamation-triangle mr-1"></i> 2FA exempt</span>
+									<?php elseif($tfa_on): ?>
+										<span class="badge badge-info d-block mt-1"><i class="fas fa-shield-alt mr-1"></i> 2FA on</span>
+									<?php endif; ?>
 								</td>
 								<td class="align-middle text-center">
 									<button type="button" class="btn btn-flat btn-default btn-sm dropdown-toggle dropdown-icon" data-toggle="dropdown">
@@ -124,6 +136,14 @@
 										<div class="dropdown-divider"></div>
 										<?php if($row['status'] != 1): ?>
 										<a class="dropdown-item verify_user" href="javascript:void(0)" data-id="<?= $row['id'] ?>" data-name="<?= htmlspecialchars($row['username']) ?>"><span class="fa fa-check text-success mr-2"></span> Verify Account</a>
+										<div class="dropdown-divider"></div>
+										<?php endif; ?>
+										<?php if($tfa_on && (int)$row['id'] !== (int)$_settings->userdata('id')): ?>
+										<a class="dropdown-item reset_2fa" href="javascript:void(0)" data-id="<?php echo (int)$row['id'] ?>"><span class="fas fa-mobile-alt text-warning mr-2"></span> Reset two-factor</a>
+										<div class="dropdown-divider"></div>
+										<?php endif; ?>
+										<?php if($is_superadmin && $row['type'] != 1): ?>
+										<a class="dropdown-item exempt_2fa" href="javascript:void(0)" data-id="<?php echo (int)$row['id'] ?>" data-exempt="<?php echo $tfa_exempt ? 0 : 1 ?>"><span class="fas fa-shield-alt text-danger mr-2"></span> <?php echo $tfa_exempt ? 'Remove 2FA exemption' : 'Exempt from two-factor (demo login)' ?></a>
 										<div class="dropdown-divider"></div>
 										<?php endif; ?>
 										<a class="dropdown-item delete_data" href="javascript:void(0)" data-id="<?php echo $row['id'] ?>"><span class="fa fa-trash text-danger mr-2"></span> Delete User</a>
@@ -148,6 +168,13 @@
 				{ orderable: false, targets: [1, 7] }
 			]
 		});
+		$(document).on('click', '.reset_2fa', function(){
+			_conf("Reset two-factor sign-in for this user? Their authenticator app and backup codes will stop working.","reset_2fa",[$(this).attr('data-id')])
+		})
+		$(document).on('click', '.exempt_2fa', function(){
+			var on = $(this).attr('data-exempt');
+			_conf(on == '1' ? "Let this user sign in with the password only? Use this only for the FRCS demo login." : "Require two-factor sign-in for this user again?","exempt_2fa",[$(this).attr('data-id'), on])
+		})
 		$('.verify_user').click(function(){
 			_conf("Are you sure to verify <b>"+$(this).attr('data-name')+"<b/>?","verify_user",[$(this).attr('data-id')])
 		})
@@ -174,6 +201,22 @@
 			}
 		})
 	}
+	function two_factor_action(action, data){
+		start_loader();
+		$.ajax({
+			url:_base_url_+"classes/TwoFactor.php?f="+action,
+			method:"POST",
+			data:data,
+			dataType:"json",
+			error:function(){ alert_toast("An error occurred.",'error'); end_loader(); },
+			success:function(resp){
+				if(resp.status == 'success'){ location.reload(); }
+				else{ $('.modal').modal('hide'); alert_toast(resp.msg || "An error occurred.",'error'); end_loader(); }
+			}
+		})
+	}
+	function reset_2fa($id){ two_factor_action('reset', {id: $id}); }
+	function exempt_2fa($id, $exempt){ two_factor_action('exempt', {id: $id, exempt: $exempt}); }
 	function verify_user($id){
 		start_loader();
 		$.ajax({

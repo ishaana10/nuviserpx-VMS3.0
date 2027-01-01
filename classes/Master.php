@@ -1361,7 +1361,7 @@ class Master extends DBConnection
     private function employee_portal_start(array $r): string
     {
         if (empty($r['ok'])) {
-            return json_encode(['status' => 'failed', 'msg' => $r['msg']]);
+            return json_encode(['status' => $r['status'] ?? 'failed', 'msg' => $r['msg']]);
         }
         session_regenerate_id(true);
         $_SESSION['employee_portal'] = $r['session'];

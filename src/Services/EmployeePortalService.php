@@ -272,7 +272,7 @@ class EmployeePortalService
     /** A right password for a company that is no longer active: say so instead of signing in. */
     private function refuseIfClosed(array $result): array
     {
-        return \App\Support\TenantAccess::closed($this->conn, (int)$result['session']['tenant_id'])
+        return isset($result['session']) && \App\Support\TenantAccess::closed($this->conn, (int)$result['session']['tenant_id'])
             ? ['ok' => false, 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE] : $result;
     }
 
@@ -291,24 +291,61 @@ class EmployeePortalService
     /**
      * A staff login (users table) linked to an active employee. Returns the signed-in result, or null when this
      * identifier and password are not a usable staff login. Never opens the main app: the session is the employee's own.
+     * A login that two-factor sign-in applies to gets no session here: it is asked for its code ('status' two_factor),
+     * or told to set the code up in the main app first.
      *
-     * @return array{ok:bool,msg:string,session:array}|null
+     * @return array{ok:bool,msg:string,status?:string,session?:array}|null
      */
     private function staffLogin(string $ident, string $password, string $ip): ?array
     {
-        $q = $this->conn->prepare("SELECT u.id, u.tenant_id, u.employee_id, u.email, u.username, u.password FROM users u
-            INNER JOIN employee_list e ON e.id = u.employee_id AND e.tenant_id = u.tenant_id AND e.delete_flag = 0 AND e.status = 1 AND (e.termination_date IS NULL OR e.termination_date >= CURDATE())
-            WHERE (u.username = ? OR u.email = ?) AND u.status = 1 AND u.employee_id > 0 AND u.password <> '" . StaffAccessService::UNSET . "'");
+        $q = $this->conn->prepare(self::STAFF_SQL . " AND (u.username = ? OR u.email = ?)");
         $q->bind_param('ss', $ident, $ident);
         $q->execute();
         foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $u) {
             if (!empty($u['password']) && password_verify($password, (string)$u['password'])) {
-                $u['email'] = (string)($u['email'] ?: $u['username']);
-                $this->log((int)$u['tenant_id'], (int)$u['employee_id'], 'login', 'Signed in (staff login)', $ip);
-                return ['ok' => true, 'msg' => 'Signed in.', 'session' => $this->sessionFor($u, null, 'staff')];
+                try {
+                    $need = (new TwoFactorService($this->conn))->requirement((int)$u['id']);
+                } catch (\RuntimeException $e) {
+                    error_log('[two-factor] ' . $e->getMessage());
+                    return ['ok' => false, 'msg' => 'Sign-in could not be completed. Please try again later.'];
+                }
+                if ($need === 'none') {
+                    return ['ok' => true, 'msg' => 'Signed in.', 'session' => $this->signInStaff($u, $ip)];
+                }
+                if (\App\Support\TenantAccess::closed($this->conn, (int)$u['tenant_id'])) {
+                    return ['ok' => false, 'msg' => \App\Support\TenantAccess::PORTAL_MESSAGE];
+                }
+                if ($need === 'enrol') {
+                    return ['ok' => false, 'msg' => 'Your account must use two-factor sign-in. Sign in to the main app first to set it up, then come back here.'];
+                }
+                unset($_SESSION['employee_portal']);
+                TwoFactorService::startPending('2fa_portal_pending', (int)$u['id'], (string)$u['password']);
+                return ['ok' => false, 'status' => 'two_factor', 'msg' => 'Enter the code from your authenticator app.'];
             }
         }
         return null;
+    }
+
+    private const STAFF_SQL = "SELECT u.id, u.tenant_id, u.employee_id, u.email, u.username, u.password FROM users u
+        INNER JOIN employee_list e ON e.id = u.employee_id AND e.tenant_id = u.tenant_id AND e.delete_flag = 0 AND e.status = 1 AND (e.termination_date IS NULL OR e.termination_date >= CURDATE())
+        WHERE u.status = 1 AND u.employee_id > 0 AND u.password <> '" . StaffAccessService::UNSET . "'";
+
+    /** The staff login with this id, if it may still use the portal. */
+    public function staffAccount(int $userId): ?array
+    {
+        $q = $this->conn->prepare(self::STAFF_SQL . " AND u.id = ?");
+        $q->bind_param('i', $userId);
+        $q->execute();
+        $u = $q->get_result()->fetch_assoc();
+        return $u && !\App\Support\TenantAccess::closed($this->conn, (int)$u['tenant_id']) ? $u : null;
+    }
+
+    /** The portal session for a staff login whose password (and code, if due) has been checked. */
+    public function signInStaff(array $u, string $ip): array
+    {
+        $u['email'] = (string)($u['email'] ?: $u['username']);
+        $this->log((int)$u['tenant_id'], (int)$u['employee_id'], 'login', 'Signed in (staff login)', $ip);
+        return $this->sessionFor($u, null, 'staff');
     }
 
     private function sessionFor(array $u, ?string $hash = null, string $kind = 'portal'): array

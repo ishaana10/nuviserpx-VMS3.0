@@ -31,6 +31,8 @@ namespace App\Support;
  */
 final class Permissions
 {
+    /** What a staff login without an active role may do. */
+    public const DEFAULT_STAFF = ['invoices_view', 'payments_view', 'products_view', 'sales_orders_view', 'employees_view', 'payroll_view', 'leaves_view', 'leaves_create', 'attendance_view'];
     public const WILDCARD   = '*';
     public const SUPER_ONLY = '__super__';
 
@@ -715,6 +717,7 @@ final class Permissions
         'home'              => null,
         'user/index'        => null,   // "My Account" self-profile
         'user/change_password' => null, // Change own password
+        'user/two_factor'   => null,   // own two-factor sign-in
         'settings/modules'  => null,   // read-only module overview for the tenant
         'help'              => null,   // user guide, open to any logged-in admin
         // business modules (view permission)
