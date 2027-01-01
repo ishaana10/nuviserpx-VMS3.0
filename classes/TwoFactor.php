@@ -31,8 +31,11 @@ try {
     }
     $passwordOk = fn(): bool => password_verify($text('password'), (string)$account['password']);
     /** Stops the request unless $check passes, counting wrong guesses against the account. */
-    $must = function (callable $check, string $wrong) use ($tfa, $me, $account, $reply): void {
-        $r = $tfa->attempt($me, AuthThrottleService::clientIp(), $check);
+    $must = function (callable $check, string $wrong, bool $code = true) use ($tfa, $me, $account, $reply): void {
+        $r = $tfa->attempt($me, AuthThrottleService::clientIp(), $check, $code);
+        if (!empty($r['daily'])) {
+            $reply(false, 'Too many wrong codes today. Try again tomorrow, or ask your administrator to reset two-factor sign-in.');
+        }
         if ($r['status'] === 'locked') {
             $reply(false, 'Too many wrong attempts. Try again in ' . AuthThrottleService::waitText($r['wait']) . '.');
         }
@@ -56,11 +59,17 @@ try {
             if ($tfa->isEnrolled($me)) {
                 $reply(false, 'Two-factor sign-in is already on.');
             }
-            $must($passwordOk, 'Your password is not right.');
+            if (!\App\Support\Crypto::hasAppKey()) {
+                $reply(false, 'Two-factor sign-in cannot be set up until APP_KEY is set on the server. Ask your administrator.');
+            }
+            $must($passwordOk, 'Your password is not right.', false);
             $secret = (string)TwoFactorService::setupSecret($me, true);
             $reply(true, '', TwoFactorService::setupView($secret, (string)$account['username'], (string)$_settings->info('name')));
         case 'confirm':
             $secret = TwoFactorService::setupSecret($me);
+            if (!\App\Support\Crypto::hasAppKey()) {
+                $reply(false, 'Two-factor sign-in cannot be set up until APP_KEY is set on the server. Ask your administrator.');
+            }
             if ($secret === null || $tfa->policy() === 'disabled' || $tfa->isExempt($me) || $tfa->isEnrolled($me)) {
                 $reply(false, 'Start the set-up again.');
             }
@@ -76,13 +85,20 @@ try {
             if ($tfa->isMandatory($me)) {
                 $reply(false, 'Two-factor sign-in is required for your account, so it cannot be turned off.');
             }
-            $must($both, 'Your password or code is not right.');
+            $must($both, 'Your password or code is not right.', $passwordOk());
             $tfa->disable($me);
             $audit('Two-Factor Disabled', 'Two-factor sign-in turned off');
             $reply(true, 'Two-factor sign-in is off.');
         case 'regenerate':
-            $must($both, 'Your password or code is not right.');
-            $codes = $tfa->regenerateBackupCodes($me);
+            $codes = null;
+            // Inside the account lock, so two requests cannot leave two sets of codes working.
+            $must(function () use ($both, $tfa, $me, &$codes) {
+                if (!$both()) {
+                    return false;
+                }
+                $codes = $tfa->regenerateBackupCodes($me);
+                return true;
+            }, 'Your password or code is not right.', $passwordOk());
             $audit('Two-Factor Backup Codes Regenerated', 'New backup codes made');
             $reply(true, 'Your old backup codes no longer work.', ['backup_codes' => $codes]);
         case 'reset':

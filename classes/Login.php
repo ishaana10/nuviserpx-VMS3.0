@@ -85,6 +85,9 @@ class Login extends DBConnection {
 				$throttle->clear('login', $username);
 				try {
 					$need = $this->twoFactor()->requirement((int)$res['id']);
+					if ($need === 'none') {
+						$this->twoFactor()->noteSkipped((int)$res['id']);
+					}
 				} catch (\RuntimeException $e) {
 					return $this->unavailable($e);
 				}
@@ -123,7 +126,7 @@ class Login extends DBConnection {
 	/** The only place a staff session is made: after the password, and after the code when one is due. */
 	private function startStaffSession(array $res): void{
 		session_regenerate_id(true);
-		unset($_SESSION['userdata'], $_SESSION['2fa_pending'], $_SESSION['2fa_setup']);
+		unset($_SESSION['userdata'], $_SESSION['2fa_pending'], $_SESSION['2fa_portal_pending'], $_SESSION['2fa_setup']);
 		foreach($res as $k => $v){
 			if(!is_numeric($k) && $k != 'password'){
 				$this->settings->set_userdata($k, $v);
@@ -189,6 +192,9 @@ class Login extends DBConnection {
 		$r = $tfa->attempt((int)$res['id'], \App\Services\AuthThrottleService::clientIp(), $check);
 		if($r['status'] === 'ok'){
 			return null;
+		}
+		if(!empty($r['daily'])){
+			return json_encode(['status' => 'locked', 'retry_after' => $r['wait'], 'msg' => 'Too many wrong codes today. Try again tomorrow, or ask your administrator to reset two-factor sign-in.']);
 		}
 		if($r['status'] === 'locked'){
 			return json_encode(['status' => 'locked', 'retry_after' => $r['wait'], 'msg' => 'Too many wrong codes. Try again in ' . \App\Services\AuthThrottleService::waitText($r['wait']) . '.']);

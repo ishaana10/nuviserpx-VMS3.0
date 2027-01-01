@@ -233,7 +233,7 @@
 				if(typeof resp== 'object' && resp.status == 'success'){
 					location.reload();
 				}else{
-					alert_toast("An error occurred.",'error');
+					alert_toast((resp && resp.msg) || "An error occurred.",'error');
 					end_loader();
 				}
 			}

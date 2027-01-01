@@ -20,6 +20,9 @@
             <div class="row mb-4">
                 <div class="col-md-6 form-group">
                     <label for="sec_2fa_enforcement" class="font-weight-bold text-dark text-sm">Two-Factor Authentication (2FA) Requirement</label>
+                    <?php if(!\App\Support\Crypto::hasAppKey()): ?>
+                    <div class="alert alert-warning py-1 px-2 text-sm">APP_KEY is not set in the server's .env file. Until it is, nobody can set up two-factor sign-in or be made to, and the mandatory choices cannot be saved.</div>
+                    <?php endif; ?>
                     <select name="sec_2fa_enforcement" id="sec_2fa_enforcement" class="form-control form-control-sm rounded-0">
                         <option value="disabled" <?= $_settings->info('sec_2fa_enforcement') == 'disabled' || !$_settings->info('sec_2fa_enforcement') ? 'selected' : '' ?>>Disabled</option>
                         <option value="optional" <?= $_settings->info('sec_2fa_enforcement') == 'optional' ? 'selected' : '' ?>>Optional (User Configurable)</option>

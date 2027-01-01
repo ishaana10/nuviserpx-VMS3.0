@@ -278,7 +278,7 @@ class SystemSettings extends DBConnection{
 		return $c === '' ? '' : ' (' . htmlspecialchars($c) . ')';
 	}
 	function sess_des(){
-		unset($_SESSION['2fa_pending'], $_SESSION['2fa_setup']);
+		unset($_SESSION['2fa_pending'], $_SESSION['2fa_portal_pending'], $_SESSION['2fa_setup']);
 		if(isset($_SESSION['userdata'])){
 				unset($_SESSION['userdata']);
 			return true;

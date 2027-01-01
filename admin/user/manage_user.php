@@ -365,6 +365,7 @@ if(isset($meta['employee_id']) && (int)$meta['employee_id'] > 0){
 						location.href = './?page=user/list';
 					}else{
 						var msg = 'Failed to save user. Please try again.';
+						try { var j = JSON.parse(code); if(j && j.msg){ msg = $('<div>').text(j.msg).html(); } } catch(e) {}
 						if(code == '3'){ msg = 'That username is already taken. Please choose another.'; }
 						else if(code == '5'){ msg = 'Please enter a valid email address.'; }
 						else if(code == '6'){ msg = 'That email address is already registered to another user.'; }

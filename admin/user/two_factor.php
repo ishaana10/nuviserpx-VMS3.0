@@ -51,6 +51,8 @@ try {
 			<?php endif; ?>
 		<?php elseif($policy === 'disabled'): ?>
 			<div class="alert alert-info mb-0">Two-factor sign-in is switched off for this system.</div>
+		<?php elseif(!\App\Support\Crypto::hasAppKey()): ?>
+			<div class="alert alert-warning mb-0">Two-factor sign-in cannot be set up until APP_KEY is set on the server. Ask your administrator.</div>
 		<?php else: ?>
 			<p>Add a second step to your sign-in: after your password you enter a 6-digit code from an authenticator app on your phone.<?php if($mandatory): ?> <b>It is required for your account</b>, and you will be asked to set it up at your next sign-in if you do not do it now.<?php endif; ?></p>
 			<form id="tfa-start-frm" data-action="start">

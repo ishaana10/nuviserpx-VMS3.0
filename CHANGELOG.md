@@ -7,13 +7,16 @@ release build (see `src/Support/AppVersion.php`); dates are Fiji time.
 
 ### Two-factor sign-in (authenticator app)
 
-- Settings > Security "Two-Factor Authentication Requirement" now does something: Disabled (the default), Optional, Mandatory for administrators (super administrators and anyone whose role can manage users) or Mandatory for all staff. Check the saved value before deploying: a choice saved while the setting had no effect applies from now on.
+- Settings > Security "Two-Factor Authentication Requirement" now does something: Disabled (the default), Optional, Mandatory for administrators (super administrators and anyone whose role can manage users) or Mandatory for all staff. The upgrade sets any earlier saved choice to Disabled, once, so deploying changes nothing; choose it again to switch it on.
 - After the password, a code from an authenticator app (or one of ten single-use backup codes) is asked for. Where it is mandatory and not yet set up, it is set up during sign-in.
 - A change of policy applies at each person's next sign-in. People who are already signed in are not signed out.
 - Each user sets it up under their name > Two-factor sign-in. Administrators can reset it for their users; a super administrator can exempt a login (for the FRCS demo login).
 - A staff login used on the employee portal is asked for the code too. Portal-only employees, customers and API keys are unchanged.
 - Locked out: run `php bin/reset-2fa.php <username>` on the server.
-- Needs database update 073. Set APP_KEY in .env before anyone sets this up: authenticator secrets are encrypted with it, and changing it (or, without it, the database password) means resetting everyone.
+- Thirty wrong codes for one account in a day lock code entry until the next day (Fiji time); this is audited and the user gets a notification. An administrator reset or `bin/reset-2fa.php` clears it.
+- An administrator (not a super administrator) can no longer change the role, password, username, email or status of a login that holds more access than they do, switch it on with Verify, or change or delete a role that grants more than they hold.
+- A two-factor exemption ends when a company administrator changes that login's username, password or role, or its role's access.
+- Needs database update 073 and APP_KEY in .env. Without APP_KEY nobody can set two-factor sign-in up and the mandatory choices cannot be saved; if one is already saved, people who have not set it up sign in with the password and each such sign-in is audited. Changing APP_KEY means resetting everyone.
 
 ## [3.2.0] - 2026-12-30
 

@@ -5,6 +5,7 @@ use App\Services\TwoFactorService;
 use App\Support\Totp;
 
 if (!class_exists(TwoFactorService::class)) { check('TwoFactorService exists', false); nv_done(); }
+putenv('APP_KEY=service-test-key');
 [$c] = nv_fresh_db();
 $pw = password_hash('Right#Pass1', PASSWORD_BCRYPT);
 $c->query("INSERT INTO tenants (id,tenant_code,name,status) VALUES (2,'T2','Kava Traders Ltd',1),(3,'T3','Other Ltd',1)");
@@ -113,7 +114,63 @@ $enrol(3);
 $s->deleteUser(3);
 check('deleting a user leaves no two-factor rows', (int)$c->query("SELECT (SELECT COUNT(*) FROM user_two_factor WHERE user_id = 3) + (SELECT COUNT(*) FROM user_two_factor_codes WHERE user_id = 3)")->fetch_row()[0] === 0);
 
+// ---- the exemption can be withdrawn by what happens to the account
+$c->query("DELETE FROM auth_attempts");
+$s->setExempt(1, 7, true);
+$s->revokeExemption(7, 2);
+check('a withdrawn exemption is gone and audited', !$s->isExempt(7) && (int)$c->query("SELECT COUNT(*) FROM audit_logs WHERE action = 'Two-Factor Exemption Removed' AND details LIKE '%changed%'")->fetch_row()[0] === 1);
+$s->revokeExemption(7, 2);
+check('withdrawing twice records nothing more', (int)$c->query("SELECT COUNT(*) FROM audit_logs WHERE details LIKE '%changed%'")->fetch_row()[0] === 1);
+
+// ---- who holds more than whom
+check('outranks: a role with more than the actor holds', $s->outranks(2, ['users_manage', 'invoices_view']) && !$s->outranks(3, ['users_manage', 'invoices_view']) && $s->outranks(7, ['users_manage']) && $s->outranks(1, \App\Support\Permissions::keys()));
+
+// ---- the daily cap on wrong codes
+$guess = function (bool $right = false, bool $counts = true) use ($s, $c) { $c->query("DELETE FROM auth_attempts"); return $s->attempt(4, '10.1.1.1', fn() => $right, $counts); };
+$c->query("DELETE FROM notifications");
+for ($i = 0; $i < 40; $i++) { $guess(false, false); }
+check('failures that are not codes do not count towards the day', $guess(true)['status'] === 'ok');
+$got = [];
+for ($i = 0; $i < 29; $i++) { $got[] = $guess()['status']; }
+check('29 wrong codes in a day are still allowed', array_unique($got) === ['wrong'] && (int)$c->query("SELECT COUNT(*) FROM notifications WHERE type = 'two_factor_lock'")->fetch_row()[0] === 0);
+$guess(true);
+check('a right code does not reset the day\'s count', $guess()['status'] === 'wrong');
+$r = $guess(true);
+check('after 30 even a right code is refused for the day', $r['status'] === 'locked' && !empty($r['daily']) && $r['wait'] > 0 && $r['wait'] <= 86400);
+$guess(true);
+check('reaching it is audited once', (int)$c->query("SELECT COUNT(*) FROM audit_logs WHERE action = 'Two-Factor Daily Limit' AND tenant_id = 2")->fetch_row()[0] === 1);
+$n = $c->query("SELECT user_id, tenant_id, message FROM notifications WHERE type = 'two_factor_lock'")->fetch_all(MYSQLI_ASSOC);
+check('and the user is notified once', count($n) === 1 && (int)$n[0]['user_id'] === 4 && (int)$n[0]['tenant_id'] === 2 && str_contains($n[0]['message'], 'password'));
+$c->query("UPDATE user_two_factor SET fail_day = DATE_SUB(CURDATE(), INTERVAL 1 DAY) WHERE user_id = 4");
+check('the next day it starts again', $guess()['status'] === 'wrong' && (int)$c->query("SELECT fail_count FROM user_two_factor WHERE user_id = 4")->fetch_row()[0] === 1);
+$c->query("UPDATE user_two_factor SET fail_day = CURDATE(), fail_count = 30 WHERE user_id = 4");
+$s->disable(4);
+check('a reset clears the day\'s count', $guess(true)['status'] === 'ok');
+
+// ---- no APP_KEY: nobody new is enrolled, and nobody is locked out for it
+$enrol(2); $s->disable(3);
+$log = tempnam(sys_get_temp_dir(), 'nvlog'); ini_set('error_log', $log);
+putenv('APP_KEY');
+$sec = Totp::newSecret();
+check('without APP_KEY nothing is enrolled', $s->enrol(3, $sec, $code($sec)) === null && !$s->isEnrolled(3));
+$policy('all');
+check('without APP_KEY nobody is made to enrol', $s->requirement(3) === 'none');
+check('and that it was skipped is reported', $s->enforcementSkipped(3) && !$s->enforcementSkipped(2));
+check('the mandatory choices cannot be saved without it', TwoFactorService::settingProblem(['sec_2fa_enforcement' => 'all']) !== null && str_contains((string)TwoFactorService::settingProblem(['sec_2fa_enforcement' => 'admins']), 'APP_KEY')
+    && TwoFactorService::settingProblem(['sec_2fa_enforcement' => 'optional']) === null && TwoFactorService::settingProblem(['sec_2fa_enforcement' => 'disabled']) === null);
+$secretOf2 = \App\Support\Crypto::decrypt((string)$c->query("SELECT secret FROM user_two_factor WHERE user_id = 2")->fetch_row()[0]);
+$c->query("UPDATE user_two_factor SET last_step = 0");
+check('a secret that cannot be decrypted is refused', $s->requirement(2) === 'verify' && $s->verifyCode(2, '123456') === null);
+$text = (string)file_get_contents($log);
+$enc = (string)$c->query("SELECT secret FROM user_two_factor WHERE user_id = 2")->fetch_row()[0];
+check('and logged, naming the account but no secret', str_contains($text, 'decrypt') && str_contains($text, '#2') && str_contains($text, 'APP_KEY') && !str_contains($text, substr($enc, 7, 20)) && !str_contains($text, '123456'));
+unlink($log);
+putenv('APP_KEY=service-test-key');
+check('with APP_KEY back the skip is over', !$s->enforcementSkipped(3) && $s->requirement(3) === 'enrol');
+$policy('disabled');
+
 // ---- a database that cannot answer must not let anyone in when a second step is wanted
+$policy('all');
 $c->query("DROP TABLE user_two_factor");
 $threw = false;
 try { $s->requirement(1); } catch (\RuntimeException $e) { $threw = true; }

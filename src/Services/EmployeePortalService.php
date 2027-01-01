@@ -304,7 +304,11 @@ class EmployeePortalService
         foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $u) {
             if (!empty($u['password']) && password_verify($password, (string)$u['password'])) {
                 try {
-                    $need = (new TwoFactorService($this->conn))->requirement((int)$u['id']);
+                    $tfa = new TwoFactorService($this->conn);
+                    $need = $tfa->requirement((int)$u['id']);
+                    if ($need === 'none') {
+                        $tfa->noteSkipped((int)$u['id']);
+                    }
                 } catch (\RuntimeException $e) {
                     error_log('[two-factor] ' . $e->getMessage());
                     return ['ok' => false, 'msg' => 'Sign-in could not be completed. Please try again later.'];

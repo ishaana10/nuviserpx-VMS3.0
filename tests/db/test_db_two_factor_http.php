@@ -23,6 +23,7 @@ $base = "http://127.0.0.1:$port/";
 [$h, $u, $p] = nv_db_server();
 file_put_contents("$tmp/.env", "DB_SERVER=$h\nDB_USERNAME=$u\nDB_PASSWORD=$p\nDB_NAME=$db\nAPP_URL=$base\nAUTO_MIGRATE=0\nAPP_KEY=test-key-for-two-factor\n");
 file_put_contents("$tmp/install/installed.lock", 'test');
+putenv('APP_KEY');
 $server = proc_open([PHP_BINARY, '-d', "session.save_path=$tmp/sessions", '-S', "127.0.0.1:$port", '-t', $tmp],
     [1 => ['file', "$tmp/server.log", 'a'], 2 => ['file', "$tmp/server.log", 'a']], $pipes);
 register_shutdown_function(function () use ($server, $tmp) { proc_terminate($server); exec('rm -rf ' . escapeshellarg($tmp)); });
@@ -359,6 +360,117 @@ check('and audits it under their company', (int)$one("SELECT COUNT(*) FROM audit
 $give('clerk');
 $r = $boss->post('classes/Users.php?f=delete', ['id' => 3]);
 check('deleting a user removes their two-factor rows', $r['status'] === 'success' && (int)$one("SELECT (SELECT COUNT(*) FROM user_two_factor WHERE user_id=3) + (SELECT COUNT(*) FROM user_two_factor_codes WHERE user_id=3)") === 0);
+
+// ---- a weaker administrator cannot touch a stronger account ------------------------------------------------------------
+$fresh(); $policy('optional');
+$c->query("DELETE FROM user_two_factor");
+$c->query("DELETE FROM users WHERE id = 3");
+$c->query("INSERT INTO users (id,tenant_id,firstname,lastname,username,email,password,type,role_id,status) VALUES (3,2,'F','clerk','clerk','clerk@kava.fj','$pw',2,11,1)");
+$um = new Browser(); $um->login('umgr');
+$boss = new Browser(); $boss->login('boss');
+$row = fn(int $id) => $c->query("SELECT username, email, password, role_id, status FROM users WHERE id = $id")->fetch_assoc();
+$save = fn(Browser $br, int $id, array $change) => $br->req('classes/Users.php?f=save', $change + ['csrf_token' => $br->token, 'id' => $id, 'firstname' => 'F', 'lastname' => $row($id)['username'],
+    'username' => $row($id)['username'], 'email' => $row($id)['email'], 'type' => 2, 'role_id' => $row($id)['role_id'], 'password' => ''])[1];
+$was = $row(2);
+foreach (['role' => ['role_id' => 11], 'no role' => ['role_id' => 0], 'password' => ['password' => 'Taken#Over1'], 'username' => ['username' => 'cadmin2'], 'email' => ['email' => 'me@evil.fj'], 'status' => ['status' => 0]] as $what => $change) {
+    $out = $save($um, 2, $change);
+    check("a weaker administrator cannot change a stronger account's $what", str_contains($out, 'failed') && $row(2) === $was);
+}
+$c->query("UPDATE users SET status = 0 WHERE id = 2");
+check('a name can still be corrected, without switching the account back on', trim($save($um, 2, ['firstname' => 'Cee'])) === '1' && $one("SELECT firstname FROM users WHERE id=2") === 'Cee' && (int)$row(2)['status'] === 0);
+check('nor can it be switched on with Verify', $um->post('classes/Users.php?f=verify_user', ['id' => 2])['status'] === 'failed' && (int)$row(2)['status'] === 0);
+$c->query("UPDATE users SET status = 1 WHERE id = 2");
+$c->query("UPDATE users SET status = 1, employee_id = NULL WHERE id = 3");
+check('a weaker account can still be managed', trim($save($um, 3, ['password' => 'Fresh#Pass12'])) === '1' && $row(3)['password'] !== $pw);
+$c->query("UPDATE users SET password = '$pw' WHERE id = 3");
+$perms = $one("SELECT permissions FROM roles WHERE id=10");
+$r = $um->post('classes/Master.php?f=save_role', ['id' => 10, 'name' => 'Company Administrator', 'permissions' => ['invoices_view'], 'status' => 1]);
+check('it cannot strip the stronger role instead', $r['status'] === 'failed' && $one("SELECT permissions FROM roles WHERE id=10") === $perms);
+$r = $um->post('classes/Master.php?f=delete_role', ['id' => 10]);
+check('nor delete it', $r['status'] === 'failed' && (int)$one("SELECT delete_flag FROM roles WHERE id=10") === 0);
+$ca = new Browser(); $ca->login('cadmin');
+check('the stronger administrator can still edit roles', $ca->post('classes/Master.php?f=save_role', ['id' => 11, 'name' => 'Clerk', 'permissions' => ['invoices_view'], 'status' => 1])['status'] === 'success');
+check('and a super admin can change anyone', trim($save($boss, 2, ['password' => 'Brand#New123'])) === '1');
+$c->query("UPDATE users SET password = '$pw' WHERE id = 2");
+
+// ---- an exemption ends when someone else changes what it protects ---------------------------------------------------
+$exempt = function () use ($boss) { $boss->post('classes/TwoFactor.php?f=exempt', ['id' => 5, 'exempt' => 1]); };
+$isExempt = fn() => (int)$one("SELECT exempt FROM user_two_factor WHERE user_id=5") === 1;
+$ca = new Browser(); $ca->login('cadmin');
+$exempt(); $save($ca, 5, ['firstname' => 'Dee']);
+check('a name change keeps the exemption', $isExempt());
+foreach (['password' => ['password' => 'Changed#Pass1'], 'username' => ['username' => 'demo2'], 'role' => ['role_id' => 12]] as $what => $change) {
+    $exempt(); $save($ca, 5, $change);
+    check("an administrator changing the $what ends the exemption", !$isExempt());
+    $c->query("UPDATE users SET username='demo', password='$pw', role_id=11 WHERE id=5");
+}
+$exempt(); $save($boss, 5, ['password' => 'Changed#Pass1']);
+check('a super admin changing it does not', $isExempt());
+$c->query("UPDATE users SET password='$pw' WHERE id=5");
+$exempt(); $ca->post('classes/Master.php?f=save_role', ['id' => 11, 'name' => 'Clerk', 'permissions' => ['invoices_view', 'invoices_create'], 'status' => 1]);
+check('an administrator changing its role\'s access ends the exemption', !$isExempt());
+$exempt(); $ca->post('classes/Master.php?f=delete_role', ['id' => 11]);
+check('as does deleting its role', !$isExempt());
+$c->query("UPDATE roles SET delete_flag = 0, permissions = 'invoices_view' WHERE id = 11");
+$exempt();
+$d = new Browser(); $d->login('demo');
+$d->post('classes/Users.php?f=change_password', ['current_password' => 'Right#Pass1', 'new_password' => 'Demo#Pass999', 'confirm_password' => 'Demo#Pass999']);
+check('the demo user changing their own password keeps it', $isExempt() && $row(5)['password'] !== $pw);
+$c->query("UPDATE users SET password='$pw' WHERE id=5");
+$ex = new Browser(); $ex->login('cadmin');
+$c->query("INSERT INTO user_two_factor (user_id, exempt) VALUES (2, 1) ON DUPLICATE KEY UPDATE exempt = 1");
+$ex->post('classes/Users.php?f=change_password', ['current_password' => 'Right#Pass1', 'new_password' => 'Own#Pass9999', 'confirm_password' => 'Own#Pass9999']);
+check('an exempt administrator changing their own password loses it', (int)$one("SELECT exempt FROM user_two_factor WHERE user_id=2") === 0);
+$c->query("UPDATE users SET password='$pw' WHERE id=2");
+
+// ---- the daily cap, and new backup codes made inside the lock ------------------------------------------------------
+$fresh(); $give('clerk');
+$c->query("UPDATE user_two_factor SET fail_day = '" . (new DateTime('now', new DateTimeZone('Pacific/Fiji')))->format('Y-m-d') . "', fail_count = 30 WHERE user_id = 3"); // the app's day
+$x = new Browser(); $x->login('clerk');
+$r = $x->post('classes/Login.php?f=two_factor', ['code' => $code('clerk')]);
+check('at the daily cap sign-in says to try tomorrow or ask for a reset', $r['status'] === 'locked' && str_contains($r['msg'], 'tomorrow') && !$x->signedIn());
+$c->query("UPDATE user_two_factor SET fail_count = 0 WHERE user_id = 3");
+check('and works again once cleared', $x->post('classes/Login.php?f=two_factor', ['code' => $code('clerk')])['status'] === 'success');
+$fresh();
+$lock = 'nv2fa:' . substr(hash('sha256', $db . 'uid:3'), 0, 40);
+$c->query("CREATE TABLE lock_probe (held int)");
+$trigger = $c->query("CREATE TRIGGER probe BEFORE INSERT ON user_two_factor_codes FOR EACH ROW INSERT INTO lock_probe VALUES (IS_USED_LOCK('$lock') IS NOT DISTINCT FROM CONNECTION_ID())")
+    || $c->query("CREATE TRIGGER probe BEFORE INSERT ON user_two_factor_codes FOR EACH ROW INSERT INTO lock_probe VALUES (COALESCE(IS_USED_LOCK('$lock') = CONNECTION_ID(), 0))");
+$r = $x->post('classes/TwoFactor.php?f=regenerate', ['password' => 'Right#Pass1', 'code' => $code('clerk')]);
+check('new backup codes are written while the account is locked', $trigger && $r['status'] === 'success' && (int)$one("SELECT COUNT(*) FROM lock_probe") === 10 && (int)$one("SELECT MIN(held) FROM lock_probe") === 1);
+$c->query("DROP TRIGGER probe");
+
+// ---- the portal's half sign-in is dropped with the rest ------------------------------------------------------------
+$c->query("UPDATE users SET employee_id = 1 WHERE id = 3");
+$half = function () use ($portalLogin, $fresh) { $fresh(); [$br] = $portalLogin('clerk'); return $br; };
+$gone = fn(Browser $br) => $br->post('classes/Login.php?f=portal_two_factor', ['code' => $code('clerk')])['status'] === 'expired' && !$br->portalSignedIn();
+$br = $half(); $br->req('portal/employee.php?action=logout&csrf_token=' . $br->token);
+check('portal sign-out drops it', $gone($br));
+$br = $half(); $br->req('classes/Login.php?f=logout&csrf_token=' . $br->token);
+check('main app sign-out drops it', $gone($br));
+$br = $half(); $br->post('classes/Login.php?f=login', ['username' => 'umgr', 'password' => 'Right#Pass1']);
+check('signing in to the main app drops it', $br->signedIn() && $gone($br));
+
+// ---- no APP_KEY on the server ---------------------------------------------------------------------------------------
+$fresh();
+$env = (string)file_get_contents("$tmp/.env");
+file_put_contents("$tmp/.env", str_replace("APP_KEY=test-key-for-two-factor\n", '', $env));
+$boss = new Browser(); $boss->login('boss');
+$r = $boss->req('classes/SystemSettings.php?f=update_settings', ['sec_2fa_enforcement' => 'all', 'csrf_token' => $boss->token]);
+check('a mandatory choice is refused, naming APP_KEY', str_contains($r[1], '"failed"') && str_contains($r[1], 'APP_KEY') && $one("SELECT meta_value FROM system_info WHERE meta_field='sec_2fa_enforcement'") === 'optional');
+check('the security page warns', str_contains($boss->req('admin/?page=settings/security')[1], 'APP_KEY is not set'));
+$r = $boss->post('classes/TwoFactor.php?f=start', ['password' => 'Right#Pass1']);
+check('setting up is refused, naming APP_KEY', $r['status'] === 'failed' && str_contains($r['msg'], 'APP_KEY'));
+check('the account page says why', str_contains($boss->req('admin/?page=user/two_factor')[1], 'APP_KEY'));
+$policy('all');
+$c->query("DELETE FROM user_two_factor");
+$x = new Browser();
+check('already mandatory: nobody is locked out', $x->login('cadmin')['status'] === 'success' && $x->signedIn());
+check('and the skipped requirement is audited', (int)$one("SELECT COUNT(*) FROM audit_logs WHERE action='Two-Factor Not Enforced' AND tenant_id=2") === 1);
+[$br, $r] = $portalLogin('clerk');
+check('nor at the portal', $r['status'] === 'success');
+file_put_contents("$tmp/.env", $env);
+check('with APP_KEY back it is required again', (new Browser())->login('cadmin')['mode'] === 'enrol');
 
 $log = is_file("$tmp/logs/php_errors.log") ? (string)file_get_contents("$tmp/logs/php_errors.log") : '';
 $log .= (string)file_get_contents("$tmp/server.log");

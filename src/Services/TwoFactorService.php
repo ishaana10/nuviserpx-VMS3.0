@@ -16,6 +16,7 @@ use mysqli;
  * up; admins also makes super administrators and company administrators set it up; all makes every staff user set it up.
  * A company administrator is a login whose own active role grants users_manage.
  *
+ * Without APP_KEY nobody new is enrolled or made to enrol: the secret would be tied to the database password.
  * Anything the database cannot answer while a policy is on raises an error: nobody gets in on a failed query.
  */
 final class TwoFactorService
@@ -25,6 +26,8 @@ final class TwoFactorService
     public const BACKUP_CODES = 10;
     /** Seconds the second step of a sign-in stays open. */
     public const PENDING_SECONDS = 300;
+    /** Wrong codes one account may enter in a calendar day. */
+    public const DAILY_WRONG_LIMIT = 30;
     private const SETUP_SECONDS = 600;
     private const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
@@ -39,13 +42,17 @@ final class TwoFactorService
             if (strcasecmp(trim((string)$key), self::SETTING) === 0 && ($key !== self::SETTING || !in_array($value, self::POLICIES, true))) {
                 return 'Choose a two-factor requirement from the list. Nothing was saved.';
             }
+            if ($key === self::SETTING && in_array($value, ['admins', 'all'], true) && !Crypto::hasAppKey()) {
+                return 'Two-factor sign-in cannot be made mandatory until APP_KEY is set in the server\'s .env file. Set it, or choose Disabled or Optional. Nothing was saved.';
+            }
         }
         return null;
     }
 
     public function policy(): string
     {
-        $r = $this->run("SELECT meta_value FROM system_info WHERE meta_field = ? ORDER BY id DESC LIMIT 1", 's', self::SETTING)->get_result()->fetch_assoc();
+        // Nothing is enforced until the upgrade has run (see migration 073): an older saved choice did nothing.
+        $r = $this->run("SELECT meta_value FROM system_info WHERE meta_field = ? AND EXISTS (SELECT 1 FROM system_info WHERE meta_field = 'sec_2fa_baseline') ORDER BY id DESC LIMIT 1", 's', self::SETTING)->get_result()->fetch_assoc();
         $v = (string)($r['meta_value'] ?? '');
         if ($v === '') {
             return 'disabled';
@@ -68,7 +75,33 @@ final class TwoFactorService
         if ($this->isEnrolled($userId)) {
             return 'verify';
         }
-        return $this->mandatory($u, $policy) ? 'enrol' : 'none';
+        return $this->mandatory($u, $policy) && Crypto::hasAppKey() ? 'enrol' : 'none';
+    }
+
+    /** Would this account have to set two-factor up now, were APP_KEY set? */
+    public function enforcementSkipped(int $userId): bool
+    {
+        // APP_KEY first: with it set (the normal case) nothing is read.
+        return !Crypto::hasAppKey() && in_array($this->policy(), ['admins', 'all'], true) && $this->isMandatory($userId) && !$this->isEnrolled($userId);
+    }
+
+    /** Records a sign-in that was let through on the password alone because APP_KEY is missing. */
+    public function noteSkipped(int $userId): void
+    {
+        if (!$this->enforcementSkipped($userId)) {
+            return;
+        }
+        $u = $this->user($userId);
+        $msg = "Two-factor sign-in is required for '{$u['username']}' (#{$userId}) but was not asked for: APP_KEY is not set on the server.";
+        error_log('[two-factor] ' . $msg);
+        $this->audit((int)$u['tenant_id'], $userId, 'Two-Factor Not Enforced', $msg);
+    }
+
+    /** Does this account hold anything beyond what the acting user holds? @param string[] $actorPermissions */
+    public function outranks(int $targetId, array $actorPermissions): bool
+    {
+        $u = $this->user($targetId);
+        return $u !== null && ((int)$u['type'] === 1 || array_diff($this->rolePermissions($u) ?? Permissions::DEFAULT_STAFF, $actorPermissions) !== []);
     }
 
     /** Must this account have two-factor sign-in? */
@@ -127,7 +160,7 @@ final class TwoFactorService
      */
     public function enrol(int $userId, string $secret, string $code): ?array
     {
-        $step = Totp::matchStep($secret, $code, time());
+        $step = Crypto::hasAppKey() ? Totp::matchStep($secret, $code, time()) : null;
         if ($step === null) {
             return null;
         }
@@ -147,7 +180,11 @@ final class TwoFactorService
         }
         $digits = str_replace(' ', '', trim($code));
         if (preg_match('/^\d{6}$/D', $digits)) {
-            $step = Crypto::isEncrypted($secret) ? Totp::matchStep(Crypto::decrypt($secret), $digits, time()) : null;
+            $plain = Crypto::isEncrypted($secret) ? Crypto::decrypt($secret) : '';
+            if ($plain === '') {
+                error_log("[two-factor] could not decrypt the stored secret of user #{$userId}: check that APP_KEY is unchanged. Backup codes still work; bin/reset-2fa.php resets the account.");
+            }
+            $step = Totp::matchStep($plain, $digits, time());
             if ($step === null) {
                 return null;
             }
@@ -192,9 +229,10 @@ final class TwoFactorService
      * of the check, so guesses sent at the same moment are counted one by one.
      *
      * @param callable():bool $check
-     * @return array{status:'ok'|'wrong'|'locked',wait:int}
+     * @param bool $countsDaily false when no code is being guessed (a password-only check)
+     * @return array{status:'ok'|'wrong'|'locked',wait:int,daily?:bool}
      */
-    public function attempt(int $userId, string $ip, callable $check): array
+    public function attempt(int $userId, string $ip, callable $check, bool $countsDaily = true): array
     {
         $who = 'uid:' . $userId;
         $lock = 'nv2fa:' . substr(hash('sha256', (string)$this->conn->query('SELECT DATABASE()')->fetch_row()[0] . $who), 0, 40);
@@ -202,6 +240,10 @@ final class TwoFactorService
             return ['status' => 'locked', 'wait' => 10];
         }
         try {
+            if ($countsDaily && $this->wrongToday($userId) >= self::DAILY_WRONG_LIMIT) {
+                $left = (int)$this->conn->query('SELECT TIMESTAMPDIFF(SECOND, NOW(), CURDATE() + INTERVAL 1 DAY)')->fetch_row()[0];
+                return ['status' => 'locked', 'wait' => max(1, $left), 'daily' => true];
+            }
             $throttle = new AuthThrottleService($this->conn);
             $wait = $throttle->check('two_factor', $who, $ip);
             if ($wait > 0) {
@@ -212,9 +254,36 @@ final class TwoFactorService
                 return ['status' => 'ok', 'wait' => 0];
             }
             $throttle->record('two_factor', $who, $ip);
+            if ($countsDaily) {
+                $this->countWrong($userId);
+            }
             return ['status' => 'wrong', 'wait' => 0];
         } finally {
             $this->run("SELECT RELEASE_LOCK(?)", 's', $lock)->get_result();
+        }
+    }
+
+    private function wrongToday(int $userId): int
+    {
+        return (int)($this->run("SELECT fail_count FROM user_two_factor WHERE user_id = ? AND fail_day = CURDATE()", 'i', $userId)->get_result()->fetch_assoc()['fail_count'] ?? 0);
+    }
+
+    /** Called under the account lock, so the limit is reached (and reported) exactly once a day. */
+    private function countWrong(int $userId): void
+    {
+        $this->run("INSERT INTO user_two_factor (user_id, fail_day, fail_count) VALUES (?, CURDATE(), 1)
+            ON DUPLICATE KEY UPDATE fail_count = IF(fail_day = CURDATE(), fail_count + 1, 1), fail_day = CURDATE()", 'i', $userId);
+        if ($this->wrongToday($userId) !== self::DAILY_WRONG_LIMIT || !($u = $this->user($userId))) {
+            return;
+        }
+        $limit = self::DAILY_WRONG_LIMIT;
+        $this->audit((int)$u['tenant_id'], $userId, 'Two-Factor Daily Limit', "{$limit} wrong two-factor codes today for '{$u['username']}' (#{$userId}); code entry is locked until tomorrow.");
+        try {
+            (new NotificationService($this->conn))->notify((int)$u['tenant_id'], $userId, 'two_factor_lock', 'danger', 'Two-factor sign-in locked for today',
+                "{$limit} wrong two-factor codes were entered for your account today. Code entry is locked until tomorrow. If this was not you, change your password now and tell your administrator.",
+                null, 'two_factor_lock:' . $userId . ':' . date('Y-m-d'));
+        } catch (\Throwable $e) {
+            error_log('[notifications] ' . $e->getMessage());
         }
     }
 
@@ -223,7 +292,7 @@ final class TwoFactorService
     /** Turns two-factor off (enrolment and backup codes). An exemption is kept. */
     public function disable(int $userId): void
     {
-        $this->run("UPDATE user_two_factor SET secret = NULL, enabled_at = NULL, last_step = 0 WHERE user_id = ?", 'i', $userId);
+        $this->run("UPDATE user_two_factor SET secret = NULL, enabled_at = NULL, last_step = 0, fail_day = NULL, fail_count = 0 WHERE user_id = ?", 'i', $userId);
         $this->run("DELETE FROM user_two_factor_codes WHERE user_id = ?", 'i', $userId);
         $who = 'uid:' . $userId;
         $this->run("DELETE FROM auth_attempts WHERE scope = 'two_factor' AND identifier = ?", 's', $who);
@@ -290,6 +359,27 @@ final class TwoFactorService
         $this->audit((int)$target['tenant_id'], $actorId, $exempt ? 'Two-Factor Exemption Set' : 'Two-Factor Exemption Removed',
             ($exempt ? 'Exempted' : 'Removed the exemption of') . " '{$target['username']}' (#{$targetId}) from two-factor sign-in.");
         return ['ok' => true, 'msg' => $exempt ? 'This user is now exempt from two-factor sign-in.' : 'The exemption has been removed.'];
+    }
+
+    /** An exemption was given to a login as it was: once someone else changes its sign-in details or access, it ends. */
+    public function revokeExemption(int $userId, int $actorId): void
+    {
+        $u = $this->user($userId);
+        if (!$u || (int)($this->row($userId)['exempt'] ?? 0) !== 1) {
+            return;
+        }
+        $this->run("UPDATE user_two_factor SET exempt = 0, exempt_by = ?, exempt_at = NOW() WHERE user_id = ?", 'ii', $actorId, $userId);
+        $this->audit((int)$u['tenant_id'], $actorId, 'Two-Factor Exemption Removed',
+            "Removed the exemption of '{$u['username']}' (#{$userId}) from two-factor sign-in: its username, password or access was changed.");
+    }
+
+    /** The same for everyone holding a role whose access changed. */
+    public function revokeRoleExemptions(int $roleId, int $tenantId, int $actorId): void
+    {
+        $holders = $this->run("SELECT id FROM users WHERE role_id = ? AND tenant_id = ?", 'ii', $roleId, $tenantId)->get_result()->fetch_all(MYSQLI_ASSOC);
+        foreach ($holders as $h) {
+            $this->revokeExemption((int)$h['id'], $actorId);
+        }
     }
 
     /** Audit entry for a named company: during the second step nobody is signed in yet, so the session cannot say. */

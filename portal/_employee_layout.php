@@ -15,7 +15,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, private');
 header('Pragma: no-cache');
 if (isset($_GET['action']) && $_GET['action'] === 'logout'
     && hash_equals($_settings->csrf_token(), is_string($_GET['csrf_token'] ?? null) ? $_GET['csrf_token'] : '')) {
-    unset($_SESSION['employee_portal']);
+    unset($_SESSION['employee_portal'], $_SESSION['2fa_portal_pending']);
     header('Location: ' . base_url . 'portal/employee_login.php');
     exit;
 }

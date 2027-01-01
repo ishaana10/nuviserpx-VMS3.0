@@ -33,7 +33,7 @@ Class Users extends DBConnection {
 		// and protect privileged accounts.
 		$target = null;
 		if(!$is_new){
-			$t_qry = $this->conn->query("SELECT `id`,`type`,`tenant_id`,`email`,`email_verified_at` FROM `users` WHERE id = {$id}");
+			$t_qry = $this->conn->query("SELECT `id`,`type`,`tenant_id`,`email`,`email_verified_at`,`username`,`role_id`,`status` FROM `users` WHERE id = {$id}");
 			$target = ($t_qry && $t_qry->num_rows > 0) ? $t_qry->fetch_assoc() : null;
 			if($target === null){
 				return 2; // nothing to update
@@ -46,6 +46,20 @@ Class Users extends DBConnection {
 				}
 				if((int)$target['type'] === 1){
 					$this->settings->deny('You cannot modify a super-administrator account.');
+				}
+				// Nor take over, demote or switch off an account that holds more than they do.
+				if(!$is_self && $this->outranksMe($id)){
+					$changes = (isset($_POST['password']) && $_POST['password'] !== '')
+						|| (isset($_POST['username']) && (!is_string($_POST['username']) || trim($_POST['username']) !== (string)$target['username']))
+						|| (isset($_POST['email']) && (!is_string($_POST['email']) || strtolower(trim($_POST['email'])) !== strtolower(trim((string)$target['email']))))
+						|| (isset($_POST['role_id']) && \App\Support\Input::int($_POST['role_id']) !== (int)$target['role_id'])
+						|| (isset($_POST['status']) && \App\Support\Input::int($_POST['status']) !== (int)$target['status']);
+					if($changes){
+						return json_encode(array('status' => 'failed', 'msg' => self::OUTRANKS));
+					}
+					// The form sends no status, which otherwise means "active".
+					$_POST['status'] = (int)$target['status'];
+					unset($_POST['role_id']);
 				}
 			}
 		}
@@ -237,6 +251,14 @@ Class Users extends DBConnection {
 			}
 		}
 
+		// A demo login's two-factor exemption does not survive another administrator changing what it protects.
+		if(!$is_new && !$is_super && ($resp['status'] ?? 0) == 1 && $this->settings->can_access('users_manage')){
+			$new_role = $can_admin_fields && isset($_POST['role_id']) && \App\Support\Input::int($_POST['role_id']) !== (int)$target['role_id'];
+			if($password !== '' || $new_role || (isset($_POST['username']) && $username !== (string)$target['username'])){
+				(new \App\Services\TwoFactorService($this->conn))->revokeExemption($id, $self_id);
+			}
+		}
+
 		// Deliver the verification / welcome email now that the token is stored.
 		if($verify_token !== null && isset($resp['status']) && $resp['status'] == 1){
 			$verify_url = base_url . 'verify_email.php?token=' . $verify_token;
@@ -310,6 +332,10 @@ Class Users extends DBConnection {
 		if(isset($resp['msg']))
 		$this->settings->set_flashdata('success',$resp['msg']);
 		return  $resp['status'];
+	}
+	private const OUTRANKS = 'That user has access you do not have yourself, so you cannot change their role, password, username, email or status. Ask your service provider.';
+	private function outranksMe(int $id): bool{
+		return (new \App\Services\TwoFactorService($this->conn))->outranks($id, $this->settings->get_user_role()['permissions']);
 	}
 	public function delete_users(){
 		$this->settings->require_permission('users_manage');
@@ -566,6 +592,9 @@ Class Users extends DBConnection {
 		$update = $this->conn->query("UPDATE `users` SET `password` = '{$hashed}' WHERE id = '{$user_id}'");
 		if($update){
 			$this->settings->log_audit('Change Password', 'User Management', "User #{$user_id} changed their own password.");
+			if(!$this->settings->is_super_admin() && $this->settings->can_access('users_manage')){
+				(new \App\Services\TwoFactorService($this->conn))->revokeExemption($user_id, $user_id);
+			}
 			return json_encode(['status' => 'success', 'msg' => 'Password updated successfully.']);
 		}
 		return json_encode(['status' => 'failed', 'msg' => 'Failed to update password.']);
@@ -620,6 +649,9 @@ Class Users extends DBConnection {
 		}
 
 		$scope = $is_super ? "" : " AND tenant_id = {$active_tenant} ";
+		if(!$is_super && $id !== (int)$this->settings->userdata('id') && $this->outranksMe($id)){
+			return json_encode(['status' => 'failed', 'msg' => self::OUTRANKS]);
+		}
 		$update = $this->conn->query("UPDATE `users` SET `status` = 1 WHERE id = {$id} {$scope}");
 		if($update && $this->conn->affected_rows >= 0){
 			$this->settings->set_flashdata('success','User account verified successfully.');

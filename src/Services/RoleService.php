@@ -67,6 +67,9 @@ class RoleService
         if (!empty($id) && !$before) {
             return json_encode(['status' => 'failed', 'msg' => 'Role not found.']);
         }
+        if ($before && $this->beyondMe((string)$before['permissions'])) {
+            return json_encode(['status' => 'failed', 'msg' => self::OUTRANKS]);
+        }
         if (empty($id)) {
             $sql = "INSERT INTO `roles` SET
 				`tenant_id` = '{$tenant_id}',
@@ -87,6 +90,10 @@ class RoleService
         $roleId = empty($id) ? (int)$this->conn->insert_id : (int)$id;
         if ($save) {
             $this->auditRole(empty($id), $roleId, $before, (string)($post['name'] ?? ''), $permissions, (int)$status);
+            $had = $before ? Permissions::parse((string)$before['permissions']) : [];
+            if ($before && (array_diff($had, $keys) || array_diff($keys, $had) || (int)$before['status'] !== (int)$status)) {
+                $this->endExemptions($roleId, (int)$tenant_id);
+            }
             $resp['status'] = 'success';
             $resp['msg'] = empty($id) ? " Custom role created successfully." : " Role permissions updated successfully.";
             $this->settings->set_flashdata('success', $resp['msg']);
@@ -103,10 +110,16 @@ class RoleService
     {
         $tenant_id = $this->settings->active_tenant_id();
 
-        $was = $this->conn->query("SELECT name FROM `roles` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_assoc() ?: [];
+        $was = $this->conn->query("SELECT name, permissions FROM `roles` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_assoc() ?: [];
+        if ($was && $this->beyondMe((string)$was['permissions'])) {
+            return json_encode(['status' => 'failed', 'msg' => self::OUTRANKS]);
+        }
         $del = $this->conn->query("UPDATE `roles` SET `delete_flag` = 1 WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'");
         if ($del) {
             $this->settings->log_audit('Deleted Role', 'User Management', "Deleted role '" . ($was['name'] ?? '') . "' (#{$id}).");
+            if ($was) {
+                $this->endExemptions($id, (int)$tenant_id);
+            }
             $resp['status'] = 'success';
             $this->settings->set_flashdata('success', " Role deleted successfully.");
         } else {
@@ -114,6 +127,22 @@ class RoleService
             \App\Support\Db::log($this->conn);
         }
         return json_encode($resp);
+    }
+
+    private const OUTRANKS = 'This role has access you do not have yourself, so you cannot change or delete it. Ask your service provider.';
+
+    /** Does a stored role grant something the signed-in (non-super) user does not hold? */
+    private function beyondMe(string $stored): bool
+    {
+        return !$this->settings->is_super_admin()
+            && array_filter(Permissions::parse($stored), fn($k) => !$this->settings->can_access($k)) !== [];
+    }
+
+    private function endExemptions(int $roleId, int $tenantId): void
+    {
+        if (!$this->settings->is_super_admin()) {
+            (new TwoFactorService($this->conn))->revokeRoleExemptions($roleId, $tenantId, (int)$this->settings->userdata('id'));
+        }
     }
 
     public function saveApiKey(array $post): string
