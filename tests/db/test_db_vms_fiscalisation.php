@@ -74,7 +74,8 @@ check('a partial credit note signs a refund of 57.50 referencing the sale', $ok(
 $r = $note($i, '150'); $n2 = (int)($r['id'] ?? 0);
 check('a second credit note for the remainder signs 172.50', $ok($r) && vms_sum($f->lastBody()) === 172.5);
 $r = json_decode($cn->void($n1), true);
-check('a signed credit note cannot be voided', !$ok($r) && $c->query("SELECT status FROM credit_notes WHERE id=$n1")->fetch_row()[0] === 'issued');
+$b = $f->lastBody();
+check('a signed credit note is voided by a cancelling sale', $ok($r) && $c->query("SELECT status FROM credit_notes WHERE id=$n1")->fetch_row()[0] === 'void' && $b['transactionType'] === 0 && vms_sum($b) === 57.5);
 check('an invoice with credit notes cannot be cancelled', !$ok(json_decode($inv->cancel($i), true)));
 
 // Credit note against a foreign invoice, and against a pre-fiscal one.

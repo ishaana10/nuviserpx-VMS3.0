@@ -274,7 +274,19 @@ final class FiscalisationService
         if (!$orig || $orig['status'] !== 'signed') {
             return null;
         }
-        return $this->sign($tenantId, 'invoice', $invoiceId, 'normal', 'refund', 0, fn () => $this->mirror($orig, 'normal', 'refund'));
+        return $this->sign($tenantId, 'invoice', $invoiceId, 'normal', 'refund', 0, fn () => $this->cancellation($orig, 'refund'));
+    }
+
+    /**
+     * The fiscal sale that cancels a voided credit note's signed refund. Null when the refund was never signed.
+     */
+    public function cancelCreditNote(int $tenantId, int $noteId): ?array
+    {
+        $orig = $this->find($tenantId, 'credit_note', $noteId, 'normal', 'refund');
+        if (!$orig || $orig['status'] !== 'signed') {
+            return null;
+        }
+        return $this->sign($tenantId, 'credit_note', $noteId, 'normal', 'sale', 0, fn () => $this->cancellation($orig, 'sale'));
     }
 
     /**
@@ -352,7 +364,7 @@ final class FiscalisationService
                 $inv = $this->invoice($tenantId, $id);
                 return $inv && !in_array($inv['status'], ['draft', 'cancelled'], true) ? $this->invoiceRequest($tenantId, $inv) : 'This invoice is no longer issued.';
             }
-            if ($d['source_type'] === 'credit_note' && $d['invoice_type'] === 'normal') {
+            if ($d['source_type'] === 'credit_note' && $d['invoice_type'] === 'normal' && $d['transaction_type'] === 'refund') {
                 $q = $this->conn->query('SELECT * FROM credit_notes WHERE id = ' . $id . ' AND tenant_id = ' . $tenantId . " AND status = 'issued'");
                 $note = $q ? $q->fetch_assoc() : null;
                 return $note ? $this->creditNoteRequest($tenantId, $note) : 'This credit note is no longer issued.';
@@ -365,7 +377,10 @@ final class FiscalisationService
                     $orig = $o;
                 }
             }
-            return $orig ? $this->mirror($orig, $d['invoice_type'], $d['transaction_type']) : 'The original has not been signed.';
+            if (!$orig) {
+                return 'The original has not been signed.';
+            }
+            return $d['invoice_type'] === 'normal' ? $this->cancellation($orig, $d['transaction_type']) : $this->mirror($orig, $d['invoice_type'], $d['transaction_type']);
         };
         return $this->sign($tenantId, $d['source_type'], $id, $d['invoice_type'], $d['transaction_type'], (int)$d['copy_no'], $build);
     }
@@ -437,7 +452,7 @@ final class FiscalisationService
             return [];
         }
         $in = implode(',', $ids);
-        $q = $this->conn->query("SELECT IF(f.source_type = 'invoice', f.source_id, c.document_id) AS invoice_id, f.invoice_type, f.transaction_type, f.status, f.needs_action, f.total
+        $q = $this->conn->query("SELECT IF(f.source_type = 'invoice', f.source_id, c.document_id) AS invoice_id, f.source_type, f.invoice_type, f.transaction_type, f.status, f.needs_action, f.total
             FROM fiscal_documents f
             LEFT JOIN credit_notes c ON f.source_type = 'credit_note' AND c.id = f.source_id AND c.tenant_id = f.tenant_id
             WHERE f.tenant_id = {$tenantId} AND f.status <> 'void'
@@ -459,7 +474,13 @@ final class FiscalisationService
                 } elseif ($d['status'] === 'signed') {
                     if ($d['invoice_type'] === 'normal') {
                         $state = 'signed';
-                        $d['transaction_type'] === 'refund' ? $back += abs((float)$d['total']) : $sold += abs((float)$d['total']);
+                        if ($d['transaction_type'] === 'refund') {
+                            $back += abs((float)$d['total']);
+                        } elseif ($d['source_type'] === 'credit_note') {
+                            $back -= abs((float)$d['total']);   // a cancelled refund
+                        } else {
+                            $sold += abs((float)$d['total']);
+                        }
                     }
                 } elseif ($d['invoice_type'] === 'normal' && ($on || $d['status'] === 'pending')) {
                     $waiting = (int)$d['needs_action'] || $waiting === 'action' ? 'action' : 'queued';
@@ -468,7 +489,7 @@ final class FiscalisationService
             if ($waiting === null && !isset($docs[$id]) && $on && !in_array($inv['status'], ['draft', 'cancelled'], true) && !$this->beforeGoLive($tenantId, $inv)) {
                 $waiting = 'queued';
             }
-            if ($back > 0) {
+            if ($back > 0.005) {
                 $state = $sold > 0 && $back < $sold - 0.02 ? 'part' : 'refunded';
             }
             $out[$id] = $waiting ?? $state;
@@ -844,6 +865,30 @@ final class FiscalisationService
         $body['transactionType'] = self::TRANSACTION_TYPES[$txType];
         $body['referentDocumentNumber'] = $orig['sdc_invoice_number'];
         $body['referentDocumentDT'] = $orig['sdc_time'];
+        return $body;
+    }
+
+    /**
+     * A cancellation (FRCS guideline 10.2): the signed document again as the opposite transaction, referring to it,
+     * with the seller's own TIN as the buyer.
+     */
+    private function cancellation(array $orig, string $txType): array|string
+    {
+        $body = $this->mirror($orig, 'normal', $txType);
+        if (!is_array($body)) {
+            return $body;
+        }
+        $signed = (array)json_decode((string)($orig['response_json'] ?? ''), true);
+        // FRCS returns the seller TIN with each receipt, and prints it first under the title.
+        $tin = trim((string)($signed['tin'] ?? ''));
+        if ($tin === '' && preg_match('/\A[^\n]*\n\s*(\d{5,20})\s*\n/', (string)($signed['journal'] ?? ''), $m)) {
+            $tin = $m[1];
+        }
+        if ($tin === '') {
+            return 'The seller TIN is not on the signed receipt, so the cancellation cannot be signed.';
+        }
+        $body['buyerId'] = $tin;
+        unset($body['buyerCostCenterId']);
         return $body;
     }
 

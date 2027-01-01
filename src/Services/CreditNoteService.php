@@ -583,7 +583,10 @@ class CreditNoteService
         if (!$this->settings->can_access($need)) {
             return $this->fail('You do not have permission to void this note.');
         }
-        if ($n['note_type'] === self::CREDIT && ($locked = $this->fiscal()->lockProblem($t, 'credit_note', $id))) {
+        // A refund FRCS has signed is cancelled by signing a sale against it, so it does not lock the note.
+        $refundSigned = $n['note_type'] === self::CREDIT && array_filter($this->fiscal()->documents($t, 'credit_note', $id),
+            fn ($d) => $d['invoice_type'] === 'normal' && $d['transaction_type'] === 'refund' && $d['status'] === 'signed');
+        if ($n['note_type'] === self::CREDIT && !$refundSigned && ($locked = $this->fiscal()->lockProblem($t, 'credit_note', $id))) {
             return $this->fail($locked);
         }
         $tbl = $n['note_type'] === self::CREDIT ? 'invoice_list' : 'vendor_bill_list';
@@ -636,6 +639,11 @@ class CreditNoteService
 
         if ($n['note_type'] === self::CREDIT) {
             $this->fiscal()->voidUnsigned($t, 'credit_note', $id);
+            if ($cancel = $this->fiscal()->cancelCreditNote($t, $id)) {
+                $stockNote .= $cancel['status'] === 'signed'
+                    ? " FRCS cancellation: {$cancel['sdc_invoice_number']}."
+                    : ' The FRCS cancellation is not yet signed: ' . $cancel['error_message'];
+            }
         }
         $this->settings->log_audit('Voided note', 'Credit notes', "{$n['note_no']} voided; reversed by {$res['code']}.");
         $msg = "Note {$n['note_no']} voided and its ledger entry reversed." . $stockNote;

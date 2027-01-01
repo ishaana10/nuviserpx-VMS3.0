@@ -32,7 +32,7 @@ $fprinted = !array_filter($fsets, static fn (array $s): bool => (bool)array_filt
 <?php foreach ($fsets as [$ftype, $fsource, $fdocs]):
     $fsigned = false; ?>
     <?php foreach ($fdocs as $fd):
-        $fkind = ucfirst($fd['invoice_type']) . ' ' . $fd['transaction_type'] . ($ftype === 'credit_note' ? ' (credit note)' : '');
+        $fkind = ucfirst($fd['invoice_type']) . ' ' . $fd['transaction_type'] . ($ftype === 'credit_note' ? ($fd['transaction_type'] === 'sale' && $fd['invoice_type'] === 'normal' ? ' (cancels credit note)' : ' (credit note)') : '');
         // Customers are not shown copies made for reprints.
         if (empty($fiscalStaff) && $fd['invoice_type'] !== 'normal' && $fd['status'] !== 'external') {
             continue;

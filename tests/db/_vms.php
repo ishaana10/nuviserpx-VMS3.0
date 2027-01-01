@@ -43,7 +43,7 @@ class FakeFrcs
         foreach ($headers as $h) if (str_starts_with($h, 'RequestId: ')) $rid = substr($h, 11);
         $n = ++$this->signCount;
         $req = json_decode((string)$body, true);
-        $this->signed[$rid] = ['invoiceNumber' => "SDC-TEST-$n", 'sdcDateTime' => '2026-03-10T10:00:00.000+12:00', 'totalAmount' => array_sum(array_column($req['items'], 'totalAmount'))];
+        $this->signed[$rid] = ['invoiceNumber' => "SDC-TEST-$n", 'tin' => '162586804', 'sdcDateTime' => '2026-03-10T10:00:00.000+12:00', 'totalAmount' => array_sum(array_column($req['items'], 'totalAmount'))];
         if ($this->mode === 'lost') return $r(0, '', 'Operation timed out', true);
         return $r(200, $this->signed[$rid]);
     }
