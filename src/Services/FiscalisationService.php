@@ -39,6 +39,8 @@ final class FiscalisationService
     public static $transport = null;
 
     private bool $ratesTried = false;
+    /** The user who made the sale being signed, for the cashier ID. */
+    private int $maker = 0;
     /** Why the request could not be built will pass without anyone doing anything (FRCS down, the sale still queued). */
     private bool $clearsByItself = false;
 
@@ -543,6 +545,7 @@ final class FiscalisationService
                 return $doc;
             }
             $docId = (int)$doc['id'];
+            $this->maker = $this->makerOf($tenantId, $type, $id, $doc);
             $this->conn->query('UPDATE fiscal_documents SET last_tried_at = NOW() WHERE id = ' . $docId);
             // A suspended or deleted company sends nothing. What it issues stays held until it is signed.
             $gone = $this->conn->query('SELECT 1 FROM tenants WHERE id = ' . $tenantId . ' AND (delete_flag <> 0 OR status <> 1)');
@@ -667,14 +670,57 @@ final class FiscalisationService
         return $s->get_result()->fetch_assoc() ?: null;
     }
 
+    /** A cashier ID that belongs to one user, then the name. ID 0 is a sale no user made (the API). */
     private function cashierName(int $tenantId): string
     {
-        $name = trim($this->cashier);
+        $id = $this->maker ?: $this->userId ?: (int)($_SESSION['userdata']['id'] ?? 0);
+        $name = '';
+        if ($id > 0) {
+            $q = $this->conn->query("SELECT TRIM(CONCAT_WS(' ', firstname, lastname)) FROM users WHERE id = " . $id);
+            $name = trim((string)($q ? ($q->fetch_row()[0] ?? '') : ''));
+        }
+        if ($name === '') {
+            $name = trim($this->cashier);
+        }
         if ($name === '') {
             $q = $this->conn->query('SELECT name FROM tenants WHERE id = ' . $tenantId);
             $name = trim((string)($q ? ($q->fetch_row()[0] ?? '') : ''));
         }
-        return mb_substr($name !== '' ? $name : 'System', 0, 50);
+        return mb_substr(trim('ID ' . $id . ' ' . $name), 0, 50);
+    }
+
+    /** Who raised the invoice or credit note, whoever is signing it now. */
+    private function makerOf(int $tenantId, string $type, int $id, array $doc): int
+    {
+        $table = ['invoice' => 'invoice_list', 'credit_note' => 'credit_notes'][$type] ?? '';
+        if ($table !== '' && $doc['invoice_type'] === 'normal' && $doc['transaction_type'] === ($type === 'invoice' ? 'sale' : 'refund')) {
+            $q = $this->conn->query("SELECT created_by FROM {$table} WHERE id = {$id} AND tenant_id = {$tenantId}");
+            if ($q && ($by = (int)($q->fetch_row()[0] ?? 0)) > 0) {
+                return $by;
+            }
+        }
+        return (int)($doc['created_by'] ?? 0);
+    }
+
+    /**
+     * Upon operation start the POS and V-SDC authenticate each other: once per sign-in and company, and again
+     * five minutes after a failure.
+     *
+     * @param array<string,mixed> $session
+     * @return array{ran:bool,ok:bool,message:string}
+     */
+    public function startupCheck(int $tenantId, array &$session): array
+    {
+        if (!$this->enabled($tenantId)) {
+            return ['ran' => false, 'ok' => true, 'message' => ''];
+        }
+        $last = $session['vms_startup'][$tenantId] ?? null;
+        if ($last && ($last['ok'] || time() - $last['at'] < 300)) {
+            return ['ran' => false, 'ok' => $last['ok'], 'message' => $last['message']];
+        }
+        $why = $this->refreshTaxRates($tenantId);
+        $session['vms_startup'][$tenantId] = ['ok' => $why === null, 'message' => (string)$why, 'at' => time()];
+        return ['ran' => true, 'ok' => $why === null, 'message' => (string)$why];
     }
 
     private function base(int $tenantId, string $invoiceNo, ?string $tin, ?string $costCenter = null): array|string
@@ -947,15 +993,15 @@ final class FiscalisationService
     }
 
     /**
-     * Why a sales line at this rate could never be signed, or null. Also null until FRCS's rates have been read once
-     * (by a signing, the connection test or the cron), so an outage never stops a sale. A rate already held is accepted
-     * without calling FRCS; only a line about to be refused may refresh stale rates first.
+     * Why a sales line at this rate cannot be sold, or null. Only rates received from FRCS are accepted: if none have
+     * ever been read they are read now. A rate already held is accepted without calling FRCS, so an outage does not
+     * stop a sale; only a line about to be refused may refresh stale rates first.
      */
     public function lineRateProblem(int $tenantId, float $rate, string $chosen = ''): ?string
     {
         $known = $this->taxRates($tenantId);
-        if (!$known || ($chosen === '' && array_filter($known, fn ($k) => abs($k['rate'] - $rate) < 0.005)
-            && !$this->ambiguousRate($tenantId, $rate))) {
+        if ($known && $chosen === '' && array_filter($known, fn ($k) => abs($k['rate'] - $rate) < 0.005)
+            && !$this->ambiguousRate($tenantId, $rate)) {
             return null;
         }
         $label = $this->labelForRate($tenantId, $rate, $chosen);

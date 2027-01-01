@@ -7,14 +7,16 @@ use App\Services\VmsSettingsService;
 $fs = new FiscalisationService($c);
 $ok = fn (array $r) => ($r['status'] ?? '') === 'success';
 
-// Draft, then issue.
+// Draft, then issue. The rates were read at setup.
+$fs->refreshTaxRates(1);
+$f->calls = [];
 $d = vms_invoice($inv, [['Widget', 2, 100, 15]], ['status' => 'draft']);
 $id = (int)$d['id'];
 check('a draft is not sent to FRCS', $ok($d) && !$f->calls && !vms_docs($c, 'invoice', $id));
 $r = vms_invoice($inv, [['Widget', 2, 100, 15]], ['id' => (string)$id]);
 $b = $f->lastBody(); $doc = vms_docs($c, 'invoice', $id)[0] ?? [];
 check('issuing the draft signs it once', $ok($r) && $f->signCount === 1 && ($doc['status'] ?? '') === 'signed' && ($doc['sdc_invoice_number'] ?? '') === 'SDC-TEST-1');
-check('request is a normal sale with cashier, buyer TIN, one payment and label A', ($b['invoiceType'] ?? null) === 0 && ($b['transactionType'] ?? null) === 0 && ($b['cashier'] ?? '') === 'Ana Tester' && ($b['buyerId'] ?? '') === '50-12345-0-1' && ($b['payment'][0]['amount'] ?? 0) == 230 && ($b['items'][0]['labels'] ?? []) === ['A']);
+check('request is a normal sale with cashier, buyer TIN, one payment and label A', ($b['invoiceType'] ?? null) === 0 && ($b['transactionType'] ?? null) === 0 && ($b['cashier'] ?? '') === 'ID 1 A B' && ($b['buyerId'] ?? '') === '50-12345-0-1' && ($b['payment'][0]['amount'] ?? 0) == 230 && ($b['items'][0]['labels'] ?? []) === ['A']);
 check('item: unit price is tax inclusive and total matches', ($b['items'][0]['unitPrice'] ?? 0) == 115 && vms_sum($b) === 230.0);
 $h = $f->posts()[0][2];
 check('PAC and a 32 character RequestId are sent', in_array('PAC: AB12CD', $h, true) && preg_match('/^RequestId: [0-9a-f]{32}$/m', implode("\n", $h)) === 1);

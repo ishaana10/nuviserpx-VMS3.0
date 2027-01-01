@@ -383,6 +383,20 @@ class CreditNoteService
                 $fcInfo = $fcq;
             }
         }
+        // Only tax rates received from FRCS, or the rate the sale itself was made at.
+        if ($kind === self::CREDIT && $this->fiscal()->enabled($t)) {
+            $soldAt = [];
+            $q = $this->conn->query('SELECT i.tax_rate, v.tax_amount FROM invoice_items i JOIN invoice_list v ON v.id = i.invoice_id WHERE v.tenant_id = ' . $t . ' AND v.id = ' . $docId);
+            foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $r) {
+                $soldAt[number_format((float)$r['tax_amount'] == 0.0 ? 0.0 : (float)$r['tax_rate'], 2)] = true;
+            }
+            $rates = $noteLines ? array_column($noteLines, 'tax_rate') : [$rate ?? 0];
+            foreach ($rates as $r) {
+                if (!isset($soldAt[number_format((float)$r, 2)]) && ($why = $this->fiscal()->lineRateProblem($t, (float)$r))) {
+                    return $this->fail($why);
+                }
+            }
+        }
         if ($date < $doc['doc_date']) {
             return $this->fail('The note cannot be dated before the ' . ($kind === self::CREDIT ? 'invoice' : 'bill') . ' (' . $doc['doc_date'] . ').');
         }
