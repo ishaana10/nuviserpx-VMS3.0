@@ -17,7 +17,7 @@ $defaultLabel = $rates ? $fsvc->labelForRate($tenant_id, (new \App\Services\TaxS
 $defaultLabel = is_string($defaultLabel) ? $defaultLabel : '';
 $rates = $fsvc->taxRates($tenant_id);
 $products = [];
-$pq = $conn->query("SELECT name, selling_price, barcode FROM product_list WHERE tenant_id = {$tenant_id} AND delete_flag = 0 AND status = 1 ORDER BY name LIMIT 1000");
+$pq = $conn->query("SELECT name, selling_price, barcode, tax_label FROM product_list WHERE tenant_id = {$tenant_id} AND delete_flag = 0 AND status = 1 ORDER BY name LIMIT 1000");
 foreach ($pq ? $pq->fetch_all(MYSQLI_ASSOC) : [] as $p) {
     $products[] = $p;
 }
@@ -130,7 +130,7 @@ $(function () {
         if ($('#tr-lines tbody tr').length > 1) { $(this).closest('tr').remove(); }
     }).on('change', '.tr-name', function () {
         var p = products[this.value], row = $(this).closest('tr');
-        if (p) { row.find('.tr-gtin').val(p.barcode || ''); row.find('.tr-price').val(p.selling_price); }
+        if (p) { row.find('.tr-gtin').val(p.barcode || ''); row.find('.tr-price').val(p.selling_price); if (p.tax_label && row.find('select[name="label[]"] option[value="' + p.tax_label + '"]').length) { row.find('select[name="label[]"]').val(p.tax_label); } }
     });
     $('#training-form').on('submit', function (e) { e.preventDefault(); send('training_sale', $(this).serialize()); });
     $('.tr-refund').on('click', function () { send('training_refund', {id: $(this).data('id')}); });

@@ -169,6 +169,10 @@ final class FiscalInvoicePdf
             foreach (self::wrap($pdf, $t($it['name']), self::W[0] - 3) as $l) {
                 $lines[] = [$l, true];
             }
+            if ((string)($it['gtin'] ?? '') !== '') {
+                $pdf->SetFont($f, '', 8.5);
+                $lines[] = [$t('GTIN: ' . $it['gtin']), false];
+            }
             $desc = trim((string)($extra['descriptions'][$n] ?? ''));
             if ($desc !== '') {
                 $pdf->SetFont($f, '', 8.5);

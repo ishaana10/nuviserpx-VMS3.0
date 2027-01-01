@@ -131,7 +131,11 @@ final class VmsSettingsService
                 return 'This certificate is already used by another company on this server. Each company needs its own from FRCS.';
             }
         }
-        $enabled = !empty($in['enabled']) ? 1 : 0;
+        // Production sales are always signed, and a company that has made one stays in production.
+        if ($env !== 'production' && ($cur['environment'] ?? '') === 'production' && $this->hasProductionSales($tenantId)) {
+            return 'This company has signed sales with FRCS in production, so it cannot go back to the sandbox.';
+        }
+        $enabled = $env === 'production' || !empty($in['enabled']) ? 1 : 0;
         $pos = array_key_exists('pos_number', $in) ? trim((string)$in['pos_number']) : (string)($cur['pos_number'] ?? '');
         if (mb_strlen($pos) > 60) {
             return 'The POS number is at most 60 characters.';
@@ -162,6 +166,12 @@ final class VmsSettingsService
             $this->conn->query('UPDATE vms_settings SET tax_rates_json = NULL, tax_rates_at = NULL WHERE tenant_id = ' . $tenantId);
         }
         return null;
+    }
+
+    public function hasProductionSales(int $tenantId): bool
+    {
+        $q = $this->conn->query("SELECT 1 FROM fiscal_documents WHERE tenant_id = {$tenantId} AND environment = 'production' AND status = 'signed' LIMIT 1");
+        return (bool)($q && $q->num_rows);
     }
 
     /**

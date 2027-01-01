@@ -27,7 +27,8 @@ final class FiscalInvoiceHtml
         $items = '';
         foreach ($parts['items'] as $n => $it) {
             $desc = trim((string)($descriptions[$n] ?? ''));
-            $items .= '<tr><td><strong>' . $e($it['name']) . '</strong>' . ($desc !== '' ? '<br><small class="text-muted">' . $e($desc) . '</small>' : '')
+            $gtin = (string)($it['gtin'] ?? '');
+            $items .= '<tr><td><strong>' . $e($it['name']) . '</strong>' . ($gtin !== '' ? '<br><small>GTIN: ' . $e($gtin) . '</small>' : '') . ($desc !== '' ? '<br><small class="text-muted">' . $e($desc) . '</small>' : '')
                 . '</td><td class="text-right">' . $e($it['label']) . '</td><td class="text-right">' . $e($it['qty']) . '</td><td class="text-right">' . $e($it['price'])
                 . '</td><td class="text-right">' . $e($it['total']) . '</td></tr>';
         }

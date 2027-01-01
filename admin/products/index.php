@@ -46,7 +46,7 @@
 					?>
 						<tr>
 							<td class="text-center"><?php echo $i++; ?></td>
-							<td><b><?php echo $row['product_code'] ?></b><?php if(!empty($row['barcode'])): ?><br><small class="text-muted"><?php echo htmlspecialchars($row['barcode']) ?></small><?php endif; ?></td>
+							<td><b><?php echo $row['product_code'] ?></b><?php if(!empty($row['barcode'])): ?><br><small class="text-muted"><?php echo htmlspecialchars($row['barcode']) ?></small><?php endif; ?><?php if(!empty($row['tax_label'])): ?><br><small class="text-muted">Tax label <?php echo htmlspecialchars($row['tax_label']) ?></small><?php endif; ?></td>
 							<td>
 								<p class="m-0 font-weight-bold"><?php echo $row['name'] ?></p>
 								<small class="text-muted"><?php echo htmlspecialchars($row['description'] ?? '') ?></small>

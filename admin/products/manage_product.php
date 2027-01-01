@@ -37,6 +37,19 @@ if(isset($_GET['id']) && is_numeric($_GET['id']) && $_GET['id'] > 0){
 			<input type="text" name="barcode" id="barcode" class="form-control form-control-sm rounded-0" inputmode="numeric" maxlength="14" pattern="[0-9]{8,14}" value="<?php echo htmlspecialchars((string)($barcode ?? '')); ?>" placeholder="Optional: 8 to 14 digits, scan or type"/>
 		</div>
 
+		<?php $frcs = \App\Support\Features::vms() ? (new \App\Services\FiscalisationService($conn))->taxRates((int)$_settings->active_tenant_id()) : []; ?>
+		<?php if ($frcs): ?>
+		<div class="form-group">
+			<label for="tax_label" class="control-label">Tax label</label>
+			<select name="tax_label" id="tax_label" class="form-control form-control-sm rounded-0">
+				<option value="">Chosen on each sale</option>
+				<?php foreach ($frcs as $label => $r): ?>
+				<option value="<?= htmlspecialchars((string)$label) ?>" <?= (string)($tax_label ?? '') === (string)$label ? 'selected' : '' ?>><?= htmlspecialchars($label . ' - ' . ($r['name'] ?? '') . ' ' . (float)($r['rate'] ?? 0) . '%') ?></option>
+				<?php endforeach; ?>
+			</select>
+		</div>
+		<?php endif; ?>
+
 		<div class="row">
 			<div class="col-md-4 form-group">
 				<label for="unit" class="control-label">Unit of Measure</label>

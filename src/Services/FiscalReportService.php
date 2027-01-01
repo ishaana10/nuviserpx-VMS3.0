@@ -202,6 +202,19 @@ final class FiscalReportService
         return ['label' => $label, 'name' => $name, 'rate' => $rate, 'sale' => 0, 'refund' => 0, 'sale_tax' => 0, 'refund_tax' => 0];
     }
 
+    /**
+     * The signed documents whose SDC number, own number or reference contains the text.
+     *
+     * @param list<array<string,mixed>> $documents
+     * @return list<array<string,mixed>>
+     */
+    public static function matching(array $documents, string $q): array
+    {
+        $q = trim($q);
+        return $q === '' ? $documents : array_values(array_filter($documents,
+            static fn (array $d): bool => mb_stripos($d['number'] . "\n" . $d['document'] . "\n" . $d['reference'], $q) !== false));
+    }
+
     /** A type given as its FRCS number or its name. @param array<int,string> $names */
     private static function code(mixed $value, array $names): int
     {

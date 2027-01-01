@@ -45,6 +45,7 @@ class ImportService
                 'product_code' => ['productcode', 'code', 'sku', 'itemcode', 'itemno'],
                 'name' => ['name', 'productname', 'item', 'itemname', 'title'],
                 'barcode' => ['barcode', 'gtin', 'ean', 'upc', 'ean13'],
+                'tax_label' => ['taxlabel', 'frcslabel', 'vatlabel'],
                 'category' => ['category', 'group', 'productcategory'],
                 'unit' => ['unit', 'uom', 'unitofmeasure'],
                 'cost_price' => ['costprice', 'cost', 'unitcost', 'purchaseprice'],
@@ -54,7 +55,7 @@ class ImportService
                 'description' => ['description', 'notes', 'details'],
                 'status' => ['status', 'active'],
             ],
-            'sample' => ['SKU-001', 'Printer paper A4', '9400000000016', 'Stationery', 'ream', '6.50', '9.90', '0', '10', '80gsm white', 'active'],
+            'sample' => ['SKU-001', 'Printer paper A4', '9400000000016', '', 'Stationery', 'ream', '6.50', '9.90', '0', '10', '80gsm white', 'active'],
         ],
         'accounts' => [
             'label' => 'Chart of Accounts',
@@ -273,6 +274,7 @@ class ImportService
                     $out['barcode'] = $t('barcode');
                 }
             }
+            $text('tax_label', 10);
             $text('category', 100);
             $text('unit', 20);
             $num('cost_price');
@@ -466,7 +468,7 @@ class ImportService
             $r = json_decode((new PartyService($this->conn, $this->settings))->saveParty($post), true);
         } elseif ($entity === 'products') {
             if ($match) {
-                $post = array_merge($this->pick($match, ['product_code', 'name', 'barcode', 'category', 'unit', 'cost_price', 'selling_price', 'reorder_level', 'description', 'status']), array_diff_key($clean, ['stock_quantity' => 1]), ['id' => (int)$match['id']]);
+                $post = array_merge($this->pick($match, ['product_code', 'name', 'barcode', 'tax_label', 'category', 'unit', 'cost_price', 'selling_price', 'reorder_level', 'description', 'status']), array_diff_key($clean, ['stock_quantity' => 1]), ['id' => (int)$match['id']]);
             } else {
                 $post = $clean;
             }
