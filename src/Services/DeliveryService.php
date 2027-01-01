@@ -236,6 +236,9 @@ class DeliveryService
         if (!empty($o['invoice_id']) || (int)$o['stock_adjusted'] !== 0 || !in_array((string)$o['status'], ['proforma', 'draft', 'confirmed'], true)) {
             return $this->fail('This order has already been invoiced or closed, so it cannot be set up for delivery.');
         }
+        if (AdvanceService::held($this->conn, $t, $orderId) > 0) {
+            return $this->fail('An advance has been received on this order, so it cannot be invoiced delivery by delivery. Confirm the sale, or refund the advance first.');
+        }
         $stmt = $this->conn->prepare("UPDATE sales_order_list SET status = 'confirmed', delivery_mode = 1 WHERE id = ? AND tenant_id = ? AND invoice_id IS NULL AND stock_adjusted = 0");
         $stmt->bind_param('ii', $orderId, $t);
         $stmt->execute();

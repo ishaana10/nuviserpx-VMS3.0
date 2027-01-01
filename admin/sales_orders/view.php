@@ -223,6 +223,7 @@ $title_label = $order['type'] === 'proforma' ? 'PROFORMA INVOICE' : 'SALES ORDER
     </div>
 
     <?php include __DIR__ . '/fiscal_proforma.inc.php'; ?>
+    <?php include __DIR__ . '/advances.inc.php'; ?>
 
     <?php if (count($history) > 1): ?>
     <div class="px-4 pb-3 no-print">

@@ -145,6 +145,12 @@ class SalesOrderService
         $total = round($calc_sub + $calc_tax - (float)$disc_raw, 2);
 
         $id = !empty($id) ? $this->conn->real_escape_string((string)$id) : '';
+        if ($id !== '' && ($received = AdvanceService::held($this->conn, (int)$tenant_id, (int)$id)) > 0) {
+            $was = (int)($this->conn->query("SELECT party_id FROM `sales_order_list` WHERE id = '{$id}' AND tenant_id = '{$tenant_id}'")->fetch_row()[0] ?? 0);
+            if ($total < $received - 0.004 || (int)$party_id !== $was) {
+                return $fail('An advance of ' . number_format($received, 2) . ' has been received on this order, so its customer cannot change and its total cannot go below that.');
+            }
+        }
         if ($id !== '' && $this->container->make(\App\Services\DeliveryService::class)->hasDeliveries((int)$id)) {
             return json_encode(['status' => 'failed', 'msg' => 'Deliveries have been recorded against this order, so it can no longer be edited. Cancel the deliveries first.']);
         }
@@ -334,11 +340,18 @@ class SalesOrderService
         $invoice_id = (int)($order['invoice_id'] ?? 0);
         $hadInvoice = $invoice_id !== 0;
         if (!$hadInvoice) {
+            // With advances the sale is supplied now, after the money: its invoice is dated today, not the order's date.
+            $received = AdvanceService::held($this->conn, (int)$tenant_id, (int)$sales_order_id);
+            if ($received > (float)$order['total'] + 0.004) {
+                $this->confirm_error = 'More has been received in advance than this order comes to. Refund the difference first.';
+                return false;
+            }
+            $invoiceDate = $received > 0 ? date('Y-m-d') : (string)$order['order_date'];
             $post = [
                 'invoice_no'   => '',   // numbered from the invoice series, never derived from the order number
                 'party_id'     => (int)$order['party_id'],
-                'invoice_date' => (string)$order['order_date'],
-                'due_date'     => date('Y-m-d', strtotime($order['order_date'] . ' +30 days')),
+                'invoice_date' => $invoiceDate,
+                'due_date'     => date('Y-m-d', strtotime($invoiceDate . ' +30 days')),
                 'subtotal'     => (float)$order['subtotal'],
                 'tax_amount'   => (float)$order['tax_amount'],
                 'discount'     => (float)$order['discount'],
@@ -441,6 +454,9 @@ class SalesOrderService
             if ($iss && $iss->num_rows > 0) {
                 return json_encode(['status' => 'failed', 'msg' => 'This order has been invoiced and its stock issued. Delete or cancel the invoice instead, which also puts the stock back.']);
             }
+        }
+        if ($order && AdvanceService::ofOrder($this->conn, (int)$tenant_id, (int)$id)) {
+            return json_encode(['status' => 'failed', 'msg' => 'Money has been received in advance on this order, so it is kept on record and cannot be deleted.']);
         }
         if ($order) {
             if ($order['stock_adjusted'] == 1) {

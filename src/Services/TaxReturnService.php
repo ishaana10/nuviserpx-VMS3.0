@@ -132,6 +132,24 @@ class TaxReturnService
                 $jv[$kind . '_tax'] = round($jv[$kind . '_tax'] + $tax, 2);
             }
         }
+        // VAT on an advance is due when the money arrives. It comes off again when the invoice charges the whole sale,
+        // or when the money is given back.
+        $q = $this->conn->query("SELECT a.*, p.payment_no, p.amount, p.payment_date, p.journal_id FROM sales_advances a
+            INNER JOIN payment_list p ON p.id = a.payment_id AND p.tenant_id = a.tenant_id WHERE a.tenant_id = {$t} AND a.tax_amount > 0 ORDER BY a.payment_id");
+        foreach ($q ? $q->fetch_all(MYSQLI_ASSOC) : [] as $a) {
+            foreach ([['payment_date', 1, 'Advance received'], ['applied_date', -1, 'Advance used on invoice'], ['refunded_date', -1, 'Advance refunded']] as [$when, $sign, $what]) {
+                $day = (string)$a[$when];
+                if ($day === '' || $day < $from || $day > $to) {
+                    continue;
+                }
+                $tax = $sign * round((float)$a['tax_amount'], 2);
+                $net = $sign * round((float)$a['amount'] - (float)$a['tax_amount'], 2);
+                $jv['output'][] = ['journal_id' => (int)$a['journal_id'], 'code' => (string)$a['payment_no'], 'date' => $day,
+                    'description' => $what, 'label' => 'VAT', 'net' => $net, 'tax' => $tax, 'inclusive' => false];
+                $jv['output_net'] = round($jv['output_net'] + $net, 2);
+                $jv['output_tax'] = round($jv['output_tax'] + $tax, 2);
+            }
+        }
         return [
             'invoices' => $invoices, 'bills' => $bills, 'jv' => $jv,
             'totals' => self::totals($invoices, $bills, $jv),

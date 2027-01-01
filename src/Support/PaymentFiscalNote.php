@@ -31,6 +31,17 @@ final class PaymentFiscalNote
         $on = $fiscal->enabled($tenantId);
         $applies = $on;
         $lines = [];
+        // Money taken in advance has its own FRCS receipt.
+        foreach ($fiscal->documents($tenantId, 'advance', $paymentId) as $d) {
+            if ($d['status'] === 'void') {
+                continue;
+            }
+            $applies = true;
+            if ($d['invoice_type'] === 'advance') {
+                $what = $d['transaction_type'] === 'refund' ? 'advance refund' : 'advance invoice';
+                $lines[] = $d['status'] === 'signed' ? "FRCS {$what} {$d['sdc_invoice_number']}" : "FRCS {$what} not yet issued";
+            }
+        }
         foreach ($invoices as $inv) {
             $number = '';
             foreach ($fiscal->documents($tenantId, 'invoice', (int)$inv['id']) as $d) {

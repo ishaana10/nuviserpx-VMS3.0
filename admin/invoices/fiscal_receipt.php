@@ -12,28 +12,41 @@ if (!$_settings->userdata('id')) {
 $tenant = (int)$_settings->active_tenant_id();
 $id = (int)($_GET['id'] ?? 0);
 $q = $conn->query("SELECT * FROM fiscal_documents WHERE id = {$id} AND tenant_id = {$tenant} AND status = 'signed'
-    AND invoice_type IN ('proforma','training') AND source_type IN ('sales_order','training')");
+    AND ((invoice_type IN ('proforma','training') AND source_type IN ('sales_order','training')) OR (invoice_type = 'advance' AND source_type = 'advance'))");
 $doc = $q ? $q->fetch_assoc() : null;
 if (!\App\Support\Features::vms() || !$doc) {
     http_response_code(404);
     die('Receipt not found.');
 }
-if (!$_settings->can_access($doc['source_type'] === 'sales_order' ? 'sales_orders_view' : 'invoices_view')) {
+if (!$_settings->can_access($doc['source_type'] === 'training' ? 'invoices_view' : 'sales_orders_view')) {
     http_response_code(403);
     die('You do not have permission to view this receipt.');
 }
 header('Cache-Control: private, no-store, max-age=0');
+$orderId = $doc['source_type'] === 'sales_order' ? (int)$doc['source_id'] : 0;
+$claimed = false;
+// An advance receipt is a fiscal original: it is given once, and after that as a signed copy.
+if ($doc['source_type'] === 'advance') {
+    $orderId = (int)(\App\Services\AdvanceService::one($conn, $tenant, (int)$doc['source_id'])['order_id'] ?? 0);
+    $fiscal = new \App\Services\FiscalisationService($conn, (int)$_settings->userdata('id'));
+    $printable = $fiscal->printable($tenant, $doc);
+    if (!$printable['doc']) {
+        die('The original has already been issued, and FRCS has not signed the copy yet. Try again shortly.');
+    }
+    $doc = $printable['doc'];
+    $id = (int)$doc['id'];
+}
 
 // In the company's own invoice format; the plain FRCS text below only when it cannot be laid out.
 if (($parts = \App\Support\FiscalJournal::of($doc)) !== null) {
     $brand = \App\Support\TenantDocFormat::letterhead($conn, $tenant);
     $tmpl = \App\Support\TenantDocFormat::template($conn, $tenant);
     $extra = ['notes' => ['' => (string)($tmpl['footer_notes'] ?? '')]];
-    if ($doc['source_type'] === 'sales_order') {
+    if ($orderId) {
         $o = $conn->query("SELECT s.order_no, s.order_date, p.name, p.address FROM sales_order_list s LEFT JOIN party_list p ON p.id = s.party_id AND p.tenant_id = s.tenant_id
-            WHERE s.id = " . (int)$doc['source_id'] . " AND s.tenant_id = {$tenant}");
+            WHERE s.id = {$orderId} AND s.tenant_id = {$tenant}");
         if ($o && ($so = $o->fetch_assoc())) {
-            $extra['refs'] = ['Quote no.' => (string)$so['order_no'], 'Date' => date('d M Y', strtotime((string)$so['order_date']))];
+            $extra['refs'] = ['Order no.' => (string)$so['order_no'], 'Date' => date('d M Y', strtotime((string)$so['order_date']))];
             $extra['customer'] = ['name' => (string)$so['name'], 'address' => (string)$so['address']];
         }
     }
